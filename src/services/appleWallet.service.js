@@ -41,7 +41,7 @@ const loadCertificates = () => {
   return cachedCerts;
 };
 
-const loadDefaultAssets = () => {
+const loadDefaultAssets = async () => {
   if (cachedAssets) return cachedAssets;
 
   const localIcon = path.resolve(__dirname, "../assets/icon.png");
@@ -62,9 +62,31 @@ const loadDefaultAssets = () => {
     logoBuffer = fs.readFileSync(logoPath);
   }
 
+  let icon1x = iconBuffer;
+  let icon2x = iconBuffer;
+  let logo1x = logoBuffer;
+  let logo2x = logoBuffer;
+
+  if (sharp) {
+    try {
+      if (iconBuffer.length > 0) {
+        icon1x = await sharp(iconBuffer).resize(29, 29).png().toBuffer();
+        icon2x = await sharp(iconBuffer).resize(58, 58).png().toBuffer();
+      }
+      if (logoBuffer.length > 0) {
+        logo1x = await sharp(logoBuffer).resize({ width: 160, height: 50, fit: "inside" }).png().toBuffer();
+        logo2x = await sharp(logoBuffer).resize({ width: 320, height: 100, fit: "inside" }).png().toBuffer();
+      }
+    } catch (e) {
+      console.warn("[APPLE WALLET] Error resizing assets with sharp, using raw buffers:", e.message);
+    }
+  }
+
   cachedAssets = {
-    icon: iconBuffer,
-    logo: logoBuffer,
+    icon: icon1x,
+    icon2x: icon2x,
+    logo: logo1x,
+    logo2x: logo2x,
   };
 
   return cachedAssets;
@@ -95,7 +117,7 @@ const generateCouponPass = async (couponIdOrCode) => {
   }
 
   const certs = loadCertificates();
-  const assets = loadDefaultAssets();
+  const assets = await loadDefaultAssets();
 
   const brandName = coupon.tenant?.name || "Servi Brand";
   const customerName = coupon.appUser?.name && coupon.appUser.name !== "Valued Customer"
@@ -113,6 +135,7 @@ const generateCouponPass = async (couponIdOrCode) => {
   const passJson = {
     passTypeIdentifier: process.env.APPLE_PASS_TYPE_ID || "pass.servi.Pass.Type.ID.wallet",
     teamIdentifier: process.env.APPLE_TEAM_ID || "2CC693L34B",
+    serialNumber: `coupon_${coupon.code}`,
     organizationName: brandName,
     description: `${brandName} Reward Coupon`,
     formatVersion: 1,
@@ -176,6 +199,12 @@ const generateCouponPass = async (couponIdOrCode) => {
         },
       ],
     },
+    barcode: {
+      format: "PKBarcodeFormatQR",
+      message: coupon.code,
+      messageEncoding: "iso-8859-1",
+      altText: coupon.code,
+    },
     barcodes: [
       {
         format: "PKBarcodeFormatQR",
@@ -189,9 +218,9 @@ const generateCouponPass = async (couponIdOrCode) => {
   const buffers = {
     "pass.json": Buffer.from(JSON.stringify(passJson)),
     "icon.png": assets.icon,
-    "icon@2x.png": assets.icon,
+    "icon@2x.png": assets.icon2x || assets.icon,
     "logo.png": assets.logo,
-    "logo@2x.png": assets.logo,
+    "logo@2x.png": assets.logo2x || assets.logo,
   };
 
   const pass = new PKPass(buffers, certs);
@@ -430,7 +459,7 @@ const generateCustomerStampPass = async ({ customerId, tenantId, phone, token })
   const rewardText = stampProg?.rewardTextEn || stampProg?.rewardTextAr || "Free Reward on completion";
 
   const certs = loadCertificates();
-  const assets = loadDefaultAssets();
+  const assets = await loadDefaultAssets();
 
   // Generate dynamic strip image with sharp
   let strip1x = null;
@@ -463,6 +492,7 @@ const generateCustomerStampPass = async ({ customerId, tenantId, phone, token })
   const passJson = {
     passTypeIdentifier: process.env.APPLE_PASS_TYPE_ID || "pass.servi.Pass.Type.ID.wallet",
     teamIdentifier: process.env.APPLE_TEAM_ID || "2CC693L34B",
+    serialNumber: `stamp_${user.id}_${tenant.id}`,
     organizationName: brandName,
     description: `${brandName} Stamp Card`,
     formatVersion: 1,
@@ -523,6 +553,12 @@ const generateCustomerStampPass = async ({ customerId, tenantId, phone, token })
         },
       ],
     },
+    barcode: {
+      format: "PKBarcodeFormatQR",
+      message: qrPayload,
+      messageEncoding: "iso-8859-1",
+      altText,
+    },
     barcodes: [
       {
         format: "PKBarcodeFormatQR",
@@ -536,9 +572,9 @@ const generateCustomerStampPass = async ({ customerId, tenantId, phone, token })
   const buffers = {
     "pass.json": Buffer.from(JSON.stringify(passJson)),
     "icon.png": assets.icon,
-    "icon@2x.png": assets.icon,
+    "icon@2x.png": assets.icon2x || assets.icon,
     "logo.png": assets.logo,
-    "logo@2x.png": assets.logo,
+    "logo@2x.png": assets.logo2x || assets.logo,
   };
 
   if (strip1x && strip2x) {
