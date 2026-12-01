@@ -64,18 +64,22 @@ const loadDefaultAssets = async () => {
 
   let icon1x = iconBuffer;
   let icon2x = iconBuffer;
+  let icon3x = iconBuffer;
   let logo1x = logoBuffer;
   let logo2x = logoBuffer;
+  let logo3x = logoBuffer;
 
   if (sharp) {
     try {
       if (iconBuffer.length > 0) {
         icon1x = await sharp(iconBuffer).resize(29, 29).png().toBuffer();
         icon2x = await sharp(iconBuffer).resize(58, 58).png().toBuffer();
+        icon3x = await sharp(iconBuffer).resize(87, 87).png().toBuffer();
       }
       if (logoBuffer.length > 0) {
         logo1x = await sharp(logoBuffer).resize({ width: 160, height: 50, fit: "inside" }).png().toBuffer();
         logo2x = await sharp(logoBuffer).resize({ width: 320, height: 100, fit: "inside" }).png().toBuffer();
+        logo3x = await sharp(logoBuffer).resize({ width: 480, height: 150, fit: "inside" }).png().toBuffer();
       }
     } catch (e) {
       console.warn("[APPLE WALLET] Error resizing assets with sharp, using raw buffers:", e.message);
@@ -85,8 +89,10 @@ const loadDefaultAssets = async () => {
   cachedAssets = {
     icon: icon1x,
     icon2x: icon2x,
+    icon3x: icon3x,
     logo: logo1x,
     logo2x: logo2x,
+    logo3x: logo3x,
   };
 
   return cachedAssets;
@@ -219,8 +225,10 @@ const generateCouponPass = async (couponIdOrCode) => {
     "pass.json": Buffer.from(JSON.stringify(passJson)),
     "icon.png": assets.icon,
     "icon@2x.png": assets.icon2x || assets.icon,
+    "icon@3x.png": assets.icon3x || assets.icon2x || assets.icon,
     "logo.png": assets.logo,
     "logo@2x.png": assets.logo2x || assets.logo,
+    "logo@3x.png": assets.logo3x || assets.logo2x || assets.logo,
   };
 
   const pass = new PKPass(buffers, certs);
@@ -254,130 +262,161 @@ const getPhoneCandidates = (raw) => {
   return Array.from(set);
 };
 
+const parseHexRgb = (hex, fallback = { r: 15, g: 23, b: 42 }) => {
+  if (!hex || typeof hex !== "string") return fallback;
+  const clean = hex.trim().replace(/^#/, "");
+  const full = clean.length === 3 ? clean.split("").map((c) => c + c).join("") : clean;
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) return fallback;
+  return {
+    r: parseInt(full.slice(0, 2), 16),
+    g: parseInt(full.slice(2, 4), 16),
+    b: parseInt(full.slice(4, 6), 16),
+  };
+};
+
+const toRgbStr = ({ r, g, b }) => `rgb(${r}, ${g}, ${b})`;
+
+const mixRgb = (c1, c2, t) => ({
+  r: Math.round(c1.r + (c2.r - c1.r) * t),
+  g: Math.round(c1.g + (c2.g - c1.g) * t),
+  b: Math.round(c1.b + (c2.b - c1.b) * t),
+});
+
 /**
- * Creates dynamic SVG for Apple Wallet storeCard strip image
- * Layout matches official Apple Wallet guidelines and user UI design:
- * - Clean dark background with subtle radial center glow
- * - Circular stamp slots arranged in 1 row (if <= 7 slots) or 2 rows (if > 7 slots)
- * - Collected stamp: Crisp white filled circle with dark rubber stamp icon
- * - Uncollected stamp: Subtle dark circle with border and muted stamp icon
- * - Reward slot (last): Highlighted cyan ring with gift icon
+ * Creates dynamic SVG for Apple Wallet storeCard strip image (375x123pt aspect ratio).
+ * - Matches Apple Wallet storeCard strip size with QR barcode: 375x123 (1x), 750x246 (2x), 1125x369 (3x)
+ * - Seamlessly matches the card backgroundColor with a subtle radial glow
+ * - Circular stamp slots evenly distributed horizontally in 1 row (<= 7 slots) or 2 balanced rows (> 7 slots)
  * @param {number} collected - Number of stamps collected so far
  * @param {number} required - Total required stamps (slots = required + 1, including reward slot)
- * @returns {string} SVG string (width: 750, height: 280)
+ * @param {string} [bgHex="#0F172A"] - Card background color hex
+ * @param {number} [svgScale=1] - Output pixel scale relative to 750x246 (e.g. 1.5 for 1125x369 @3x)
+ * @returns {string} SVG string
  */
-function createStampStripSvg(collected, required) {
+function createStampStripSvg(collected, required, bgHex = "#0F172A", svgScale = 1) {
   const width = 750;
-  const height = 280;
-  const total = Math.max(1, (required || 6) + 1);
+  const height = 246;
+  const outWidth = Math.round(width * svgScale);
+  const outHeight = Math.round(height * svgScale);
 
+  const baseRgb = parseHexRgb(bgHex);
+  const luminance = (0.299 * baseRgb.r + 0.587 * baseRgb.g + 0.114 * baseRgb.b) / 255;
+  const isDarkBg = luminance < 0.6;
+  const glowRgb = isDarkBg
+    ? mixRgb(baseRgb, { r: 255, g: 255, b: 255 }, 0.12)
+    : mixRgb(baseRgb, { r: 0, g: 0, b: 0 }, 0.08);
+
+  const baseColor = toRgbStr(baseRgb);
+  const glowColor = toRgbStr(glowRgb);
+
+  const total = Math.max(1, (required || 6) + 1);
   const isTwoRows = total > 7;
-  const row1Count = isTwoRows ? Math.min(7, Math.ceil(total * 0.7)) : total;
+  const row1Count = isTwoRows ? Math.ceil(total / 2) : total;
   const row2Count = isTwoRows ? total - row1Count : 0;
 
-  const r = isTwoRows ? 26 : 34;
-  const row1Y = isTwoRows ? 95 : 140;
-  const row2Y = isTwoRows ? 185 : 0;
+  let r = 33;
+  let sidePad = 48;
+  let maxSpacing = 124;
+  if (!isTwoRows) {
+    if (total <= 4) {
+      r = 46;
+      sidePad = 48;
+      maxSpacing = 175;
+    } else if (total === 5) {
+      r = 44;
+      sidePad = 48;
+      maxSpacing = 140;
+    } else if (total === 6) {
+      r = 40;
+      sidePad = 44;
+      maxSpacing = 124;
+    } else {
+      r = 36;
+      sidePad = 42;
+      maxSpacing = 108;
+    }
+  }
 
-  let circlesSvg = "";
+  const row1Y = isTwoRows ? 76 : height / 2;
+  const row2Y = isTwoRows ? 170 : 0;
+  const iconScale = r / 26;
 
-  function stampIcon(cx, cy, scale = 1, color = "#121418") {
+  function stampIcon(cx, cy, scale, color, groupOpacity = 1) {
+    const tx = (cx - 15 * scale).toFixed(2);
+    const ty = (cy - 16.5 * scale).toFixed(2);
+    const opAttr = groupOpacity < 1 ? ` opacity="${groupOpacity}"` : "";
     return `
-      <g transform="translate(${cx - 12 * scale}, ${cy - 14 * scale}) scale(${scale * 0.8})">
-        <ellipse cx="15" cy="6" rx="6" ry="4" fill="${color}" />
-        <path d="M12 7 C12 12, 13 16, 10 20 L20 20 C17 16, 18 12, 18 7 Z" fill="${color}" />
-        <rect x="5" y="20" width="20" height="7" rx="2" fill="${color}" />
-        <rect x="3" y="27" width="24" height="4" rx="1.5" fill="${color}" opacity="0.8" />
+      <g transform="translate(${tx}, ${ty}) scale(${scale.toFixed(3)})"${opAttr}>
+        <path d="M15 2 C11.7 2 9 3.8 9 6 C9 7.2 10 8.3 11.4 9 C11.8 12.6 11.4 16.2 9.5 19.5 L7 19.5 C5.9 19.5 5 20.4 5 21.5 L5 26.5 C5 27.3 5.7 28 6.5 28 L23.5 28 C24.3 28 25 27.3 25 26.5 L25 21.5 C25 20.4 24.1 19.5 23 19.5 L20.5 19.5 C18.6 16.2 18.2 12.6 18.6 9 C20 8.3 21 7.2 21 6 C21 3.8 18.3 2 15 2 Z" fill="${color}" />
+        <rect x="3" y="29" width="24" height="3" rx="1.5" fill="${color}" />
       </g>
     `;
   }
 
-  function giftIcon(cx, cy, scale = 1, color = "#38BDF8") {
+  function giftIcon(cx, cy, scale, color, ribbonCutColor) {
+    const tx = (cx - 15 * scale).toFixed(2);
+    const ty = (cy - 14 * scale).toFixed(2);
     return `
-      <g transform="translate(${cx - 12 * scale}, ${cy - 12 * scale}) scale(${scale * 0.8})">
+      <g transform="translate(${tx}, ${ty}) scale(${scale.toFixed(3)})">
         <rect x="4" y="6" width="22" height="5" rx="1.5" fill="${color}" />
         <rect x="6" y="11" width="18" height="15" rx="2" fill="${color}" />
-        <rect x="13.5" y="6" width="3" height="20" fill="#121418" />
+        <rect x="13.5" y="6" width="3" height="20" fill="${ribbonCutColor}" />
         <circle cx="12" cy="4.5" r="2.5" fill="none" stroke="${color}" stroke-width="2" />
         <circle cx="18" cy="4.5" r="2.5" fill="none" stroke="${color}" stroke-width="2" />
       </g>
     `;
   }
 
-  // Draw Row 1
-  const row1Spacing = Math.min(85, (width - 120) / (row1Count - 1 || 1));
-  const row1StartX = (width - (row1Count - 1) * row1Spacing) / 2;
-
-  for (let i = 0; i < row1Count; i++) {
-    const slotIdx = i;
+  function renderSlot(slotIdx, cx, cy) {
     const isLast = slotIdx === total - 1;
     const isCollected = isLast ? collected >= required : slotIdx < collected;
-    const cx = row1StartX + i * row1Spacing;
-    const cy = row1Y;
 
     if (isLast) {
-      const ringStroke = isCollected ? "#38BDF8" : "rgba(56, 189, 248, 0.45)";
-      const bgFill = isCollected ? "#FFFFFF" : "rgba(255, 255, 255, 0.08)";
-      const iconCol = isCollected ? "#0284C7" : "#38BDF8";
-      circlesSvg += `
-        <circle cx="${cx}" cy="${cy}" r="${r + 3}" fill="none" stroke="${ringStroke}" stroke-width="2.5" stroke-dasharray="${isCollected ? "none" : "4,3"}" />
+      const ringStroke = isCollected ? "#FBBF24" : "rgba(253, 224, 71, 0.72)";
+      const bgFill = isCollected ? "#FFFFFF" : "rgba(255, 255, 255, 0.12)";
+      const iconCol = isCollected ? "#D97706" : "#FDE047";
+      const ribbonCut = isCollected ? "#FFFFFF" : baseColor;
+      return `
+        <circle cx="${cx}" cy="${cy}" r="${r + 4}" fill="none" stroke="${ringStroke}" stroke-width="2.5" stroke-dasharray="${isCollected ? "none" : "5,4"}" />
         <circle cx="${cx}" cy="${cy}" r="${r}" fill="${bgFill}" />
-        ${giftIcon(cx, cy, isTwoRows ? 1.0 : 1.2, iconCol)}
-      `;
-    } else if (isCollected) {
-      circlesSvg += `
-        <circle cx="${cx}" cy="${cy}" r="${r}" fill="#FFFFFF" filter="drop-shadow(0px 2px 4px rgba(0,0,0,0.5))" />
-        ${stampIcon(cx, cy, isTwoRows ? 1.0 : 1.2, "#121418")}
-      `;
-    } else {
-      circlesSvg += `
-        <circle cx="${cx}" cy="${cy}" r="${r}" fill="rgba(255, 255, 255, 0.08)" stroke="rgba(255, 255, 255, 0.25)" stroke-width="1.5" />
-        ${stampIcon(cx, cy, isTwoRows ? 1.0 : 1.2, "rgba(255, 255, 255, 0.35)")}
+        ${giftIcon(cx, cy, iconScale, iconCol, ribbonCut)}
       `;
     }
-  }
 
-  // Draw Row 2 (if any)
-  if (isTwoRows && row2Count > 0) {
-    const row2Spacing = Math.min(85, (width - 120) / (row2Count - 1 || 1));
-    const row2StartX = (width - (row2Count - 1) * row2Spacing) / 2;
-
-    for (let i = 0; i < row2Count; i++) {
-      const slotIdx = row1Count + i;
-      const isLast = slotIdx === total - 1;
-      const isCollected = isLast ? collected >= required : slotIdx < collected;
-      const cx = row2StartX + i * row2Spacing;
-      const cy = row2Y;
-
-      if (isLast) {
-        const ringStroke = isCollected ? "#38BDF8" : "rgba(56, 189, 248, 0.45)";
-        const bgFill = isCollected ? "#FFFFFF" : "rgba(255, 255, 255, 0.08)";
-        const iconCol = isCollected ? "#0284C7" : "#38BDF8";
-        circlesSvg += `
-          <circle cx="${cx}" cy="${cy}" r="${r + 3}" fill="none" stroke="${ringStroke}" stroke-width="2.5" stroke-dasharray="${isCollected ? "none" : "4,3"}" />
-          <circle cx="${cx}" cy="${cy}" r="${r}" fill="${bgFill}" />
-          ${giftIcon(cx, cy, 1.0, iconCol)}
-        `;
-      } else if (isCollected) {
-        circlesSvg += `
-          <circle cx="${cx}" cy="${cy}" r="${r}" fill="#FFFFFF" filter="drop-shadow(0px 2px 4px rgba(0,0,0,0.5))" />
-          ${stampIcon(cx, cy, 1.0, "#121418")}
-        `;
-      } else {
-        circlesSvg += `
-          <circle cx="${cx}" cy="${cy}" r="${r}" fill="rgba(255, 255, 255, 0.08)" stroke="rgba(255, 255, 255, 0.25)" stroke-width="1.5" />
-          ${stampIcon(cx, cy, 1.0, "rgba(255, 255, 255, 0.35)")}
-        `;
-      }
+    if (isCollected) {
+      return `
+        <circle cx="${cx}" cy="${cy + 2.5}" r="${r}" fill="rgba(0, 0, 0, 0.28)" />
+        <circle cx="${cx}" cy="${cy}" r="${r}" fill="#FFFFFF" />
+        ${stampIcon(cx, cy, iconScale, baseColor)}
+      `;
     }
+
+    return `
+      <circle cx="${cx}" cy="${cy}" r="${r}" fill="rgba(255, 255, 255, 0.10)" stroke="rgba(255, 255, 255, 0.34)" stroke-width="2" />
+      ${stampIcon(cx, cy, iconScale, "#FFFFFF", 0.55)}
+    `;
   }
+
+  function renderRow(startSlotIdx, count, cy) {
+    if (count <= 0) return "";
+    const usableSpan = width - 2 * (sidePad + r);
+    const spacing = count > 1 ? Math.min(maxSpacing, usableSpan / (count - 1)) : 0;
+    const startX = (width - (count - 1) * spacing) / 2;
+    let out = "";
+    for (let i = 0; i < count; i++) {
+      out += renderSlot(startSlotIdx + i, startX + i * spacing, cy);
+    }
+    return out;
+  }
+
+  const circlesSvg = renderRow(0, row1Count, row1Y) + renderRow(row1Count, row2Count, row2Y);
 
   return `
-    <svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">
+    <svg width="${outWidth}" height="${outHeight}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">
       <defs>
-        <radialGradient id="centerGlow" cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stop-color="#1E293B" stop-opacity="0.8" />
-          <stop offset="100%" stop-color="#0F172A" stop-opacity="1" />
+        <radialGradient id="centerGlow" cx="50%" cy="50%" r="60%">
+          <stop offset="0%" stop-color="${glowColor}" stop-opacity="1" />
+          <stop offset="100%" stop-color="${baseColor}" stop-opacity="1" />
         </radialGradient>
       </defs>
       <rect width="${width}" height="${height}" fill="url(#centerGlow)" />
@@ -455,20 +494,32 @@ const generateCustomerStampPass = async ({ customerId, tenantId, phone, token })
   const requiredStamps = Number(stampProg?.requiredStamps || 6);
 
   const brandName = tenant.name || "Servi Brand";
+  const programName = stampProg?.nameEn || stampProg?.nameAr || "Stamp Card";
   const customerName = user.name && user.name !== "Valued Customer" ? user.name : "Valued Customer";
   const rewardText = stampProg?.rewardTextEn || stampProg?.rewardTextAr || "Free Reward on completion";
+
+  const bgHex = stampProg?.cardBgColor || "#0F172A";
+  const bgRgb = parseHexRgb(bgHex);
+  const bgLuminance = (0.299 * bgRgb.r + 0.587 * bgRgb.g + 0.114 * bgRgb.b) / 255;
+  const isDarkBg = bgLuminance < 0.6;
+  const fgColor = isDarkBg ? "rgb(255, 255, 255)" : "rgb(15, 23, 42)";
+  const lblColor = isDarkBg
+    ? toRgbStr(mixRgb(bgRgb, { r: 255, g: 255, b: 255 }, 0.72))
+    : "rgb(71, 85, 105)";
 
   const certs = loadCertificates();
   const assets = await loadDefaultAssets();
 
-  // Generate dynamic strip image with sharp
+  // Generate dynamic strip image with sharp at exact Apple storeCard strip dimensions (375x123pt)
   let strip1x = null;
   let strip2x = null;
+  let strip3x = null;
   if (sharp) {
     try {
-      const svg = createStampStripSvg(currentStamps, requiredStamps);
-      strip2x = await sharp(Buffer.from(svg)).png().toBuffer();
-      strip1x = await sharp(strip2x).resize(375, 140).png().toBuffer();
+      const svg3x = createStampStripSvg(currentStamps, requiredStamps, bgHex, 1.5);
+      strip3x = await sharp(Buffer.from(svg3x)).png().toBuffer();
+      strip2x = await sharp(strip3x).resize(750, 246).png().toBuffer();
+      strip1x = await sharp(strip3x).resize(375, 123).png().toBuffer();
     } catch (stripErr) {
       console.error("[APPLE WALLET] Error generating stamp strip image:", stripErr.message);
     }
@@ -496,9 +547,9 @@ const generateCustomerStampPass = async ({ customerId, tenantId, phone, token })
     organizationName: brandName,
     description: `${brandName} Stamp Card`,
     formatVersion: 1,
-    foregroundColor: "rgb(255, 255, 255)",
-    backgroundColor: "rgb(15, 23, 42)", // Sleek dark slate theme
-    labelColor: "rgb(148, 163, 184)",
+    foregroundColor: fgColor,
+    backgroundColor: toRgbStr(bgRgb),
+    labelColor: lblColor,
     logoText: brandName,
     storeCard: {
       headerFields: [
@@ -506,6 +557,7 @@ const generateCustomerStampPass = async ({ customerId, tenantId, phone, token })
           key: "stamps",
           label: "STAMPS",
           value: `${currentStamps}/${requiredStamps}`,
+          textAlignment: "PKTextAlignmentRight",
         },
       ],
       secondaryFields: [
@@ -514,10 +566,19 @@ const generateCustomerStampPass = async ({ customerId, tenantId, phone, token })
           label: "NEXT REWARD",
           value: rewardText,
         },
+      ],
+      auxiliaryFields: [
+        {
+          key: "program",
+          label: "CARD",
+          value: programName,
+          textAlignment: "PKTextAlignmentLeft",
+        },
         {
           key: "member",
           label: "MEMBER",
           value: customerName,
+          textAlignment: "PKTextAlignmentRight",
         },
       ],
       backFields: [
@@ -573,13 +634,18 @@ const generateCustomerStampPass = async ({ customerId, tenantId, phone, token })
     "pass.json": Buffer.from(JSON.stringify(passJson)),
     "icon.png": assets.icon,
     "icon@2x.png": assets.icon2x || assets.icon,
+    "icon@3x.png": assets.icon3x || assets.icon2x || assets.icon,
     "logo.png": assets.logo,
     "logo@2x.png": assets.logo2x || assets.logo,
+    "logo@3x.png": assets.logo3x || assets.logo2x || assets.logo,
   };
 
   if (strip1x && strip2x) {
     buffers["strip.png"] = strip1x;
     buffers["strip@2x.png"] = strip2x;
+    if (strip3x) {
+      buffers["strip@3x.png"] = strip3x;
+    }
   }
 
   const pass = new PKPass(buffers, certs);
