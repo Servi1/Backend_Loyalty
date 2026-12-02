@@ -226,9 +226,9 @@ const generateCouponPass = async (couponIdOrCode) => {
     "icon.png": assets.icon,
     "icon@2x.png": assets.icon2x || assets.icon,
     "icon@3x.png": assets.icon3x || assets.icon2x || assets.icon,
-    "logo.png": assets.logo,
-    "logo@2x.png": assets.logo2x || assets.logo,
-    "logo@3x.png": assets.logo3x || assets.logo2x || assets.logo,
+    "logo.png": brandLogoAssets?.logo || assets.logo,
+    "logo@2x.png": brandLogoAssets?.logo2x || assets.logo2x || assets.logo,
+    "logo@3x.png": brandLogoAssets?.logo3x || assets.logo3x || assets.logo2x || assets.logo,
   };
 
   const pass = new PKPass(buffers, certs);
@@ -282,41 +282,84 @@ const mixRgb = (c1, c2, t) => ({
   b: Math.round(c1.b + (c2.b - c1.b) * t),
 });
 
+const config = require("../config");
+
+const loadBrandLogoAssets = async (logoUrl, fallbackAssets) => {
+  if (!logoUrl || !sharp) return null;
+  try {
+    const resolvedUrl = config.getAppImageURL(logoUrl);
+    if (!resolvedUrl || !/^https?:\/\//i.test(resolvedUrl)) return null;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    const resp = await fetch(resolvedUrl, { signal: controller.signal });
+    clearTimeout(timer);
+    if (!resp.ok) return null;
+
+    const rawBuf = Buffer.from(await resp.arrayBuffer());
+    const makeCircularLogo = async (size) => {
+      const circleMask = Buffer.from(
+        `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" xmlns="http://www.w3.org/2000/svg">
+          <circle cx="${size / 2}" cy="${size / 2}" r="${size / 2}" fill="#ffffff"/>
+        </svg>`
+      );
+      const borderOverlay = Buffer.from(
+        `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" xmlns="http://www.w3.org/2000/svg">
+          <circle cx="${size / 2}" cy="${size / 2}" r="${size / 2 - 1}" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="1.5"/>
+        </svg>`
+      );
+      const resized = await sharp(rawBuf)
+        .resize(size, size, { fit: "cover" })
+        .png()
+        .toBuffer();
+      return sharp(resized)
+        .composite([
+          { input: circleMask, blend: "dest-in" },
+          { input: borderOverlay, blend: "over" },
+        ])
+        .png()
+        .toBuffer();
+    };
+
+    const [logo, logo2x, logo3x] = await Promise.all([
+      makeCircularLogo(50),
+      makeCircularLogo(100),
+      makeCircularLogo(150),
+    ]);
+    return { logo, logo2x, logo3x };
+  } catch (err) {
+    console.warn("[APPLE WALLET] Brand logo fetch failed, using default Servi logo:", err.message);
+    return fallbackAssets ? null : null;
+  }
+};
+
 /**
  * Creates dynamic SVG for Apple Wallet storeCard strip image (375x123pt aspect ratio).
- * - Matches Apple Wallet storeCard strip size with QR barcode: 375x123 (1x), 750x246 (2x), 1125x369 (3x)
- * - Seamlessly matches the card backgroundColor with a subtle radial glow
- * - Circular stamp slots evenly distributed horizontally in 1 row (<= 7 slots) or 2 balanced rows (> 7 slots)
+ * Matches the dark sleek card + soft teal/cyan glow + cyan gift ring design.
  * @param {number} collected - Number of stamps collected so far
  * @param {number} required - Total required stamps (slots = required + 1, including reward slot)
- * @param {string} [bgHex="#0F172A"] - Card background color hex
+ * @param {string} [bgHex="#111418"] - Card background color hex
  * @param {number} [svgScale=1] - Output pixel scale relative to 750x246 (e.g. 1.5 for 1125x369 @3x)
  * @returns {string} SVG string
  */
-function createStampStripSvg(collected, required, bgHex = "#0F172A", svgScale = 1) {
+function createStampStripSvg(collected, required, bgHex = "#111418", svgScale = 1) {
   const width = 750;
   const height = 246;
   const outWidth = Math.round(width * svgScale);
   const outHeight = Math.round(height * svgScale);
 
-  const baseRgb = parseHexRgb(bgHex);
-  const luminance = (0.299 * baseRgb.r + 0.587 * baseRgb.g + 0.114 * baseRgb.b) / 255;
-  const isDarkBg = luminance < 0.6;
-  const glowRgb = isDarkBg
-    ? mixRgb(baseRgb, { r: 255, g: 255, b: 255 }, 0.12)
-    : mixRgb(baseRgb, { r: 0, g: 0, b: 0 }, 0.08);
-
+  const baseRgb = parseHexRgb(bgHex, { r: 17, g: 20, b: 24 });
   const baseColor = toRgbStr(baseRgb);
-  const glowColor = toRgbStr(glowRgb);
+  const glowColor = "#1B3F4D";
 
   const total = Math.max(1, (required || 6) + 1);
   const isTwoRows = total > 7;
-  const row1Count = isTwoRows ? Math.ceil(total / 2) : total;
+  const row1Count = isTwoRows ? Math.min(7, Math.ceil(total * 0.7)) : total;
   const row2Count = isTwoRows ? total - row1Count : 0;
 
   let r = 33;
   let sidePad = 48;
-  let maxSpacing = 124;
+  let maxSpacing = 110;
   if (!isTwoRows) {
     if (total <= 4) {
       r = 46;
@@ -335,10 +378,14 @@ function createStampStripSvg(collected, required, bgHex = "#0F172A", svgScale = 
       sidePad = 42;
       maxSpacing = 108;
     }
+  } else {
+    r = 31;
+    sidePad = 44;
+    maxSpacing = 98;
   }
 
   const row1Y = isTwoRows ? 76 : height / 2;
-  const row2Y = isTwoRows ? 170 : 0;
+  const row2Y = isTwoRows ? 168 : 0;
   const iconScale = r / 26;
 
   function stampIcon(cx, cy, scale, color, groupOpacity = 1) {
@@ -353,16 +400,16 @@ function createStampStripSvg(collected, required, bgHex = "#0F172A", svgScale = 
     `;
   }
 
-  function giftIcon(cx, cy, scale, color, ribbonCutColor) {
+  function giftOutlineIcon(cx, cy, scale, color) {
     const tx = (cx - 15 * scale).toFixed(2);
-    const ty = (cy - 14 * scale).toFixed(2);
+    const ty = (cy - 14.5 * scale).toFixed(2);
     return `
-      <g transform="translate(${tx}, ${ty}) scale(${scale.toFixed(3)})">
-        <rect x="4" y="6" width="22" height="5" rx="1.5" fill="${color}" />
-        <rect x="6" y="11" width="18" height="15" rx="2" fill="${color}" />
-        <rect x="13.5" y="6" width="3" height="20" fill="${ribbonCutColor}" />
-        <circle cx="12" cy="4.5" r="2.5" fill="none" stroke="${color}" stroke-width="2" />
-        <circle cx="18" cy="4.5" r="2.5" fill="none" stroke="${color}" stroke-width="2" />
+      <g transform="translate(${tx}, ${ty}) scale(${scale.toFixed(3)})" fill="none" stroke="${color}" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="8" width="22" height="5" rx="1.2" />
+        <path d="M6.5 13 L6.5 25 C6.5 26.1 7.4 27 8.5 27 L21.5 27 C22.6 27 23.5 26.1 23.5 25 L23.5 13" />
+        <line x1="15" y1="8" x2="15" y2="27" />
+        <path d="M15 8 C15 5 11.5 3.5 10 5.5 C8.8 7 11 8 15 8 Z" />
+        <path d="M15 8 C15 5 18.5 3.5 20 5.5 C21.2 7 19 8 15 8 Z" />
       </g>
     `;
   }
@@ -372,28 +419,26 @@ function createStampStripSvg(collected, required, bgHex = "#0F172A", svgScale = 
     const isCollected = isLast ? collected >= required : slotIdx < collected;
 
     if (isLast) {
-      const ringStroke = isCollected ? "#FBBF24" : "rgba(253, 224, 71, 0.72)";
-      const bgFill = isCollected ? "#FFFFFF" : "rgba(255, 255, 255, 0.12)";
-      const iconCol = isCollected ? "#D97706" : "#FDE047";
-      const ribbonCut = isCollected ? "#FFFFFF" : baseColor;
+      const ringStroke = "#38BDF8";
+      const bgFill = isCollected ? "rgba(56, 189, 248, 0.16)" : "rgba(56, 189, 248, 0.08)";
+      const iconCol = "#38BDF8";
       return `
-        <circle cx="${cx}" cy="${cy}" r="${r + 4}" fill="none" stroke="${ringStroke}" stroke-width="2.5" stroke-dasharray="${isCollected ? "none" : "5,4"}" />
-        <circle cx="${cx}" cy="${cy}" r="${r}" fill="${bgFill}" />
-        ${giftIcon(cx, cy, iconScale, iconCol, ribbonCut)}
+        <circle cx="${cx}" cy="${cy}" r="${r}" fill="${bgFill}" stroke="${ringStroke}" stroke-width="2" />
+        ${giftOutlineIcon(cx, cy, iconScale, iconCol)}
       `;
     }
 
     if (isCollected) {
       return `
-        <circle cx="${cx}" cy="${cy + 2.5}" r="${r}" fill="rgba(0, 0, 0, 0.28)" />
+        <circle cx="${cx}" cy="${cy + 2}" r="${r}" fill="rgba(0, 0, 0, 0.35)" />
         <circle cx="${cx}" cy="${cy}" r="${r}" fill="#FFFFFF" />
-        ${stampIcon(cx, cy, iconScale, baseColor)}
+        ${stampIcon(cx, cy, iconScale, "#18181B")}
       `;
     }
 
     return `
-      <circle cx="${cx}" cy="${cy}" r="${r}" fill="rgba(255, 255, 255, 0.10)" stroke="rgba(255, 255, 255, 0.34)" stroke-width="2" />
-      ${stampIcon(cx, cy, iconScale, "#FFFFFF", 0.55)}
+      <circle cx="${cx}" cy="${cy}" r="${r}" fill="rgba(255, 255, 255, 0.08)" stroke="rgba(255, 255, 255, 0.24)" stroke-width="1.8" />
+      ${stampIcon(cx, cy, iconScale, "#FFFFFF", 0.45)}
     `;
   }
 
@@ -414,8 +459,8 @@ function createStampStripSvg(collected, required, bgHex = "#0F172A", svgScale = 
   return `
     <svg width="${outWidth}" height="${outHeight}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">
       <defs>
-        <radialGradient id="centerGlow" cx="50%" cy="50%" r="48%">
-          <stop offset="0%" stop-color="${glowColor}" stop-opacity="0.85" />
+        <radialGradient id="centerGlow" cx="38%" cy="45%" r="52%">
+          <stop offset="0%" stop-color="${glowColor}" stop-opacity="0.9" />
           <stop offset="100%" stop-color="${baseColor}" stop-opacity="0" />
         </radialGradient>
       </defs>
@@ -499,17 +544,14 @@ const generateCustomerStampPass = async ({ customerId, tenantId, phone, token })
   const customerName = user.name && user.name !== "Valued Customer" ? user.name : "Valued Customer";
   const rewardText = stampProg?.rewardTextEn || stampProg?.rewardTextAr || "Free Reward on completion";
 
-  const bgHex = stampProg?.cardBgColor || "#0F172A";
+  const bgHex = "#111418";
   const bgRgb = parseHexRgb(bgHex);
-  const bgLuminance = (0.299 * bgRgb.r + 0.587 * bgRgb.g + 0.114 * bgRgb.b) / 255;
-  const isDarkBg = bgLuminance < 0.6;
-  const fgColor = isDarkBg ? "rgb(255, 255, 255)" : "rgb(15, 23, 42)";
-  const lblColor = isDarkBg
-    ? toRgbStr(mixRgb(bgRgb, { r: 255, g: 255, b: 255 }, 0.72))
-    : "rgb(71, 85, 105)";
+  const fgColor = "rgb(255, 255, 255)";
+  const lblColor = "rgb(148, 163, 184)";
 
   const certs = loadCertificates();
   const assets = await loadDefaultAssets();
+  const brandLogoAssets = await loadBrandLogoAssets(tenant.logoUrl, assets);
 
   // Generate dynamic strip image with sharp at exact Apple storeCard strip dimensions (375x123pt)
   let strip1x = null;
@@ -629,9 +671,9 @@ const generateCustomerStampPass = async ({ customerId, tenantId, phone, token })
     "icon.png": assets.icon,
     "icon@2x.png": assets.icon2x || assets.icon,
     "icon@3x.png": assets.icon3x || assets.icon2x || assets.icon,
-    "logo.png": assets.logo,
-    "logo@2x.png": assets.logo2x || assets.logo,
-    "logo@3x.png": assets.logo3x || assets.logo2x || assets.logo,
+    "logo.png": brandLogoAssets?.logo || assets.logo,
+    "logo@2x.png": brandLogoAssets?.logo2x || assets.logo2x || assets.logo,
+    "logo@3x.png": brandLogoAssets?.logo3x || assets.logo3x || assets.logo2x || assets.logo,
   };
 
   if (strip1x && strip2x) {
