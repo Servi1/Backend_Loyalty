@@ -414,11 +414,12 @@ function createStampStripSvg(collected, required, bgHex = "#0F172A", svgScale = 
   return `
     <svg width="${outWidth}" height="${outHeight}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">
       <defs>
-        <radialGradient id="centerGlow" cx="50%" cy="50%" r="60%">
-          <stop offset="0%" stop-color="${glowColor}" stop-opacity="1" />
-          <stop offset="100%" stop-color="${baseColor}" stop-opacity="1" />
+        <radialGradient id="centerGlow" cx="50%" cy="50%" r="48%">
+          <stop offset="0%" stop-color="${glowColor}" stop-opacity="0.85" />
+          <stop offset="100%" stop-color="${baseColor}" stop-opacity="0" />
         </radialGradient>
       </defs>
+      <rect width="${width}" height="${height}" fill="${baseColor}" />
       <rect width="${width}" height="${height}" fill="url(#centerGlow)" />
       ${circlesSvg}
     </svg>
@@ -565,13 +566,6 @@ const generateCustomerStampPass = async ({ customerId, tenantId, phone, token })
           key: "nextReward",
           label: "NEXT REWARD",
           value: rewardText,
-        },
-      ],
-      auxiliaryFields: [
-        {
-          key: "program",
-          label: "CARD",
-          value: programName,
           textAlignment: "PKTextAlignmentLeft",
         },
         {
@@ -604,8 +598,8 @@ const generateCustomerStampPass = async ({ customerId, tenantId, phone, token })
         },
         {
           key: "brandDetails",
-          label: "Brand",
-          value: brandName,
+          label: "Brand & Program",
+          value: `${brandName} — ${programName}`,
         },
         {
           key: "terms",
