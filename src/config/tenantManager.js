@@ -100,6 +100,8 @@ async function ensureTenantColumns(client) {
       'ALTER TABLE "CustomOrderType" ADD COLUMN IF NOT EXISTS "descriptionAr" TEXT;',
       'ALTER TABLE "MenuItem" ADD COLUMN IF NOT EXISTS "nameAr" TEXT;',
       'ALTER TABLE "MenuItem" ADD COLUMN IF NOT EXISTS "descriptionAr" TEXT;',
+      'ALTER TABLE "MenuItem" ADD COLUMN IF NOT EXISTS "branchId" TEXT;',
+      'ALTER TABLE "MenuItem" ADD COLUMN IF NOT EXISTS "branchIds" JSONB DEFAULT \'[]\';',
       'ALTER TABLE "Branch" ADD COLUMN IF NOT EXISTS "addressAr" TEXT;',
       'ALTER TABLE "Branch" ADD COLUMN IF NOT EXISTS "prepExtraTime" INTEGER DEFAULT 0;',
       `CREATE TABLE IF NOT EXISTS "CdsDevice" (
@@ -121,7 +123,11 @@ async function ensureTenantColumns(client) {
       'ALTER TABLE "KdsDevice" ADD COLUMN IF NOT EXISTS "isOnline" BOOLEAN NOT NULL DEFAULT false;',
       'ALTER TABLE "KdsDevice" ADD COLUMN IF NOT EXISTS "lastSeenAt" TIMESTAMP(3);',
       'ALTER TABLE "CdsDevice" ADD COLUMN IF NOT EXISTS "isOnline" BOOLEAN NOT NULL DEFAULT false;',
-      'ALTER TABLE "CdsDevice" ADD COLUMN IF NOT EXISTS "lastSeenAt" TIMESTAMP(3);'
+      'ALTER TABLE "CdsDevice" ADD COLUMN IF NOT EXISTS "lastSeenAt" TIMESTAMP(3);',
+      'ALTER TABLE "StaffSchedule" ADD COLUMN IF NOT EXISTS "breakStartTime" TEXT;',
+      'ALTER TABLE "StaffSchedule" ADD COLUMN IF NOT EXISTS "breakEndTime" TEXT;',
+      'ALTER TABLE "StaffSchedule" ADD COLUMN IF NOT EXISTS "bufferTime" INTEGER DEFAULT 0;',
+      'ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "bufferTime" INTEGER DEFAULT 0;'
     ];
     for (const patch of patches) {
       await client.$executeRawUnsafe(patch).catch(() => null);

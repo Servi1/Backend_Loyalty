@@ -47,6 +47,14 @@ const remove = catchAsync(async (req, res) => {
 });
 
 const getProfile = catchAsync(async (req, res) => {
+  if (!req.tenant) {
+    const fallbackTenantId = req.user?.tenantId;
+    if (fallbackTenantId) {
+      const tenant = await tenantsService.getById(fallbackTenantId);
+      return res.json({ success: true, data: tenant });
+    }
+    return res.status(400).json({ success: false, message: "Tenant context is required" });
+  }
   res.json({ success: true, data: req.tenant });
 });
 
@@ -61,8 +69,14 @@ const getSubscriptions = catchAsync(async (_req, res) => {
 });
 
 const getLoyaltyOverview = catchAsync(async (req, res) => {
-  const { startDate, endDate } = req.query;
-  const tenantId = req.tenant ? req.tenant.id : (req.user && req.user.role !== 'SUPER_ADMIN' ? req.user.tenantId : null);
+  const { startDate, endDate, tenantId: queryTenantId } = req.query;
+  const isSuperAdmin = Boolean(req.admin) || req.user?.role === 'SUPER_ADMIN' || req.user?.role === 'super_admin';
+  let tenantId = null;
+  if (isSuperAdmin) {
+    tenantId = queryTenantId && queryTenantId !== 'all' ? queryTenantId : null;
+  } else {
+    tenantId = req.tenant ? req.tenant.id : (req.user ? req.user.tenantId : null);
+  }
   const loyalty = await tenantsService.getLoyaltyOverview({ startDate, endDate, tenantId });
   res.json({ success: true, data: loyalty });
 });
@@ -74,7 +88,11 @@ const getInvoices = catchAsync(async (req, res) => {
 });
 
 const updateProfile = catchAsync(async (req, res) => {
-  const updated = await tenantsService.update(req.tenant.id, req.body);
+  const targetTenantId = req.tenant?.id || req.user?.tenantId;
+  if (!targetTenantId) {
+    return res.status(400).json({ success: false, message: "Tenant context is required" });
+  }
+  const updated = await tenantsService.update(targetTenantId, req.body);
   res.json({ success: true, data: updated });
 });
 
@@ -113,14 +131,19 @@ const getSuperAdminCustomerDetails = catchAsync(async (req, res) => {
 });
 
 const getSuperAdminStampActivity = catchAsync(async (req, res) => {
+  const isSuperAdmin = Boolean(req.admin) || req.user?.role === "SUPER_ADMIN" || req.user?.role === "super_admin";
   let tenantId = req.query.tenantId;
   if (!tenantId || tenantId === "all") {
-    if (req.tenant && req.tenant.id) {
-      tenantId = req.tenant.id;
-    } else if (req.headers["x-tenant-id"]) {
-      tenantId = req.headers["x-tenant-id"];
-    } else if (req.user && req.user.role !== "SUPER_ADMIN" && req.user.tenantId) {
-      tenantId = req.user.tenantId;
+    if (!isSuperAdmin) {
+      if (req.tenant && req.tenant.id) {
+        tenantId = req.tenant.id;
+      } else if (req.headers["x-tenant-id"]) {
+        tenantId = req.headers["x-tenant-id"];
+      } else if (req.user && req.user.tenantId) {
+        tenantId = req.user.tenantId;
+      }
+    } else {
+      tenantId = null;
     }
   }
   const { startDate, endDate } = req.query;
@@ -203,14 +226,19 @@ const updateSuperAdminTiers = catchAsync(async (req, res) => {
 });
 
 const getLoyaltyAuditLogs = catchAsync(async (req, res) => {
+  const isSuperAdmin = Boolean(req.admin) || req.user?.role === "SUPER_ADMIN" || req.user?.role === "super_admin";
   let tenantId = req.query.tenantId;
   if (!tenantId || tenantId === "all") {
-    if (req.tenant && req.tenant.id) {
-      tenantId = req.tenant.id;
-    } else if (req.headers["x-tenant-id"]) {
-      tenantId = req.headers["x-tenant-id"];
-    } else if (req.user && req.user.role !== "SUPER_ADMIN" && req.user.tenantId) {
-      tenantId = req.user.tenantId;
+    if (!isSuperAdmin) {
+      if (req.tenant && req.tenant.id) {
+        tenantId = req.tenant.id;
+      } else if (req.headers["x-tenant-id"]) {
+        tenantId = req.headers["x-tenant-id"];
+      } else if (req.user && req.user.tenantId) {
+        tenantId = req.user.tenantId;
+      }
+    } else {
+      tenantId = null;
     }
   }
   const result = await tenantsService.getLoyaltyAuditLogs(tenantId, req.query);
@@ -219,14 +247,19 @@ const getLoyaltyAuditLogs = catchAsync(async (req, res) => {
 
 
 const getSuperAdminStampsOverview = catchAsync(async (req, res) => {
+  const isSuperAdmin = Boolean(req.admin) || req.user?.role === "SUPER_ADMIN" || req.user?.role === "super_admin";
   let tenantId = req.query.tenantId;
   if (!tenantId || tenantId === "all") {
-    if (req.tenant && req.tenant.id) {
-      tenantId = req.tenant.id;
-    } else if (req.headers["x-tenant-id"]) {
-      tenantId = req.headers["x-tenant-id"];
-    } else if (req.user && req.user.role !== "SUPER_ADMIN" && req.user.tenantId) {
-      tenantId = req.user.tenantId;
+    if (!isSuperAdmin) {
+      if (req.tenant && req.tenant.id) {
+        tenantId = req.tenant.id;
+      } else if (req.headers["x-tenant-id"]) {
+        tenantId = req.headers["x-tenant-id"];
+      } else if (req.user && req.user.tenantId) {
+        tenantId = req.user.tenantId;
+      }
+    } else {
+      tenantId = null;
     }
   }
   const { startDate, endDate, search, status } = req.query;

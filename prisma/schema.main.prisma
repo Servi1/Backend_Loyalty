@@ -120,6 +120,8 @@ model Tenant {
   kdsQuantity      Int              @default(1)
   subCds           Boolean          @default(false)
   cdsQuantity      Int              @default(1)
+  subPager         Boolean          @default(true)
+  pagerQuantity    Int              @default(5)
   subBranch        Boolean          @default(false)
   subBrandStory    Boolean          @default(false)
   subStamps        Boolean          @default(false)
@@ -155,6 +157,9 @@ model Tenant {
   priceCds         Float            @default(9.0)
   cycleCds         String           @default("monthly")
   feeCds           Float            @default(0.0)
+  pricePager       Float            @default(19.0)
+  cyclePager       String           @default("monthly")
+  feePager         Float            @default(0.0)
   priceBranch      Float            @default(19.0)
   cycleBranch      String           @default("monthly")
   feeBranch        Float            @default(0.0)
@@ -166,9 +171,13 @@ model Tenant {
   loyaltyAddPoints     Boolean @default(true)
   loyaltyRedeemPoints  Boolean @default(true)
   loyaltyEarnRate      Float   @default(1.0)
+  loyaltyEarnMode      String? @default("spend")
   loyaltyRedeemRate    Float   @default(100.0)
   loyaltyTiers         Json?
   stampPrograms        Json?
+  loyaltyEligibleItemIds   Json?
+  loyaltyEligibleItemNames Json?
+  loyaltyItemPoints        Json?
   isActive             Boolean          @default(true)
   subscriptionPaused   Boolean          @default(false)
   category             String?
@@ -223,6 +232,8 @@ model AggregatedOrder {
   staffName        String?
   selectedSlot     String?
   selectedSlotDate String?
+  previousSlot     String?
+  previousSlotDate String?
   slotDetails      Json?
   items            Json?
   rating           Int?
@@ -254,6 +265,8 @@ model AppUser {
   favoriteBrands Json?    @default("[]")
   fcmToken       String?
   isDelete       Boolean  @default(false)
+  isVerified     Boolean? @default(true)
+  source         String?  @default("app")
   // Relations
   orders         Order[]
   wallets        Wallet[]
@@ -313,6 +326,8 @@ model Order {
   staffName        String?
   selectedSlot     String?
   selectedSlotDate String?
+  previousSlot     String?
+  previousSlotDate String?
   slotDetails      Json?
   rating           Int?
   comment          String?
@@ -645,4 +660,18 @@ model TenantPaymentAttempt {
 
   @@index([invoiceId])
   @@index([tenantId])
+}
+
+model AppleWalletRegistration {
+  id                      String   @id @default(uuid())
+  deviceLibraryIdentifier String
+  pushToken               String
+  passTypeIdentifier      String
+  serialNumber            String
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+
+  @@unique([deviceLibraryIdentifier, passTypeIdentifier, serialNumber])
+  @@index([passTypeIdentifier, serialNumber])
+  @@index([deviceLibraryIdentifier, passTypeIdentifier])
 }

@@ -283,6 +283,30 @@ const normalizePhone = (rawPhone) => {
   }
 
   if (staffId && selectedSlot && selectedSlotDate) {
+    // Check if staff is on break
+    try {
+      const parts = String(selectedSlotDate).split("-").map(Number);
+      const dayOfWeek = parts.length === 3 ? new Date(parts[0], parts[1] - 1, parts[2]).getDay() : new Date(selectedSlotDate).getDay();
+      const schedules = await db.staffSchedule.findMany({ where: { userId: staffId, dayOfWeek } });
+      if (schedules && schedules.length > 0) {
+        const [h, m] = selectedSlot.split(":").map(Number);
+        const slotMin = (h || 0) * 60 + (m || 0);
+        const onBreak = schedules.some(s => {
+          if (!s.breakStartTime || !s.breakEndTime) return false;
+          const [bh1, bm1] = s.breakStartTime.split(":").map(Number);
+          const [bh2, bm2] = s.breakEndTime.split(":").map(Number);
+          const bStart = (bh1 || 0) * 60 + (bm1 || 0);
+          const bEnd = (bh2 || 0) * 60 + (bm2 || 0);
+          return slotMin >= bStart && slotMin < bEnd;
+        });
+        if (onBreak) {
+          throw new ApiError(409, `The selected specialist is on break at ${selectedSlot}. Please choose a different time slot.`);
+        }
+      }
+    } catch (e) {
+      if (e instanceof ApiError) throw e;
+    }
+
     const existingStaffBooking = await db.order.findFirst({
       where: {
         staffId,
@@ -374,16 +398,31 @@ const normalizePhone = (rawPhone) => {
     };
   });
 
-  // Protect against price tampering: enforce server-calculated subtotal with +/- 0.05 rounding tolerance
-  let finalTotal = subtotal;
+  // Calculate VAT (15%) and total with VAT
+  const vatRate = 15;
+  const vatAmount = Number((subtotal * (vatRate / 100)).toFixed(2));
+  const calculatedTotalWithVat = Number((subtotal + vatAmount).toFixed(2));
+
+  // Protect against price tampering: enforce server-calculated total with +/- 0.05 rounding tolerance
+  let finalTotal = calculatedTotalWithVat;
   if (typeof total === "number" && !isNaN(total)) {
     if (isStaff && (posUnit || source === "pos")) {
-      finalTotal = Math.max(0, total);
-    } else if (Math.abs(total - subtotal) <= 0.05) {
+      // If staff explicitly passed total, check if it matches with VAT, without VAT (subtotal), or custom
+      if (Math.abs(total - calculatedTotalWithVat) <= 0.05) {
+        finalTotal = total;
+      } else if (Math.abs(total - subtotal) <= 0.05) {
+        // Staff passed subtotal without VAT, ensure VAT is added
+        finalTotal = calculatedTotalWithVat;
+      } else {
+        finalTotal = Math.max(0, total);
+      }
+    } else if (Math.abs(total - calculatedTotalWithVat) <= 0.05) {
       finalTotal = total;
+    } else if (Math.abs(total - subtotal) <= 0.05) {
+      finalTotal = calculatedTotalWithVat;
     } else {
-      console.warn(`[WEB ORDER] Client total (${total}) differs from calculated subtotal (${subtotal}). Enforcing verified subtotal.`);
-      finalTotal = subtotal;
+      console.warn(`[WEB ORDER] Client total (${total}) differs from calculated total with VAT (${calculatedTotalWithVat}). Enforcing verified total.`);
+      finalTotal = calculatedTotalWithVat;
     }
   }
 
@@ -400,12 +439,40 @@ const normalizePhone = (rawPhone) => {
           if (!tenant.subLoyalty || !tenant.loyaltyEnabled || tenant.loyaltyRedeemPoints === false) {
             throw new ApiError(400, "Loyalty points program is currently disabled or not subscribed for this brand.");
           }
+          let redeemEligibleIds = tenant.loyaltyRedeemEligibleItemIds;
+          if (redeemEligibleIds === undefined || redeemEligibleIds === null) {
+            try {
+              const rows = await mainPrisma.$queryRawUnsafe(
+                'SELECT "loyaltyRedeemEligibleItemIds" FROM "Tenant" WHERE id = $1',
+                tenantId
+              );
+              redeemEligibleIds = rows?.[0]?.loyaltyRedeemEligibleItemIds || null;
+            } catch (_) {}
+          }
+          if (Array.isArray(redeemEligibleIds)) {
+            const eligibleSet = new Set(redeemEligibleIds);
+            for (const item of orderItems) {
+              const itemId = item.menuItemId || item.itemId || item.id;
+              if (itemId && !eligibleSet.has(itemId)) {
+                throw new ApiError(400, `Item "${item.name || 'Selected item'}" cannot be purchased with loyalty points.`);
+              }
+            }
+          }
         }
 
         feeRate = resolveTenantFeeRate(tenant, orderSource);
-        const isPointsActive = Boolean(tenant.subLoyalty && tenant.loyaltyEnabled && tenant.loyaltyAddPoints !== false);
-        if (isPointsActive) {
-          loyaltyEarnRate = Number(tenant.loyaltyEarnRate !== undefined && tenant.loyaltyEarnRate !== null ? tenant.loyaltyEarnRate : 1.0);
+        const { calculatePointsForOrder } = require("../../../shared/loyalty/loyaltyEligibility");
+        const isPointsConfigActive = Boolean(tenant.subLoyalty && tenant.loyaltyEnabled && tenant.loyaltyAddPoints !== false);
+        let isPointsActive = false;
+        if (isPointsConfigActive) {
+          const tenantEarnRate = Number(tenant.loyaltyEarnRate !== undefined && tenant.loyaltyEarnRate !== null ? tenant.loyaltyEarnRate : 1.0);
+          const ptsCalc = calculatePointsForOrder(orderItems, total, tenantEarnRate, tenant);
+          if (ptsCalc.isEligible && ptsCalc.pointsToEarn > 0) {
+            isPointsActive = true;
+            loyaltyEarnRate = tenantEarnRate;
+          } else {
+            loyaltyEarnRate = 0.0;
+          }
         } else {
           loyaltyEarnRate = 0.0;
         }
@@ -676,6 +743,29 @@ const updateOrder = async (db, id, { staffId, staffName, selectedSlot, selectedS
       }
 
       if (targetStaffId) {
+        try {
+          const parts = String(targetSlotDate).split("-").map(Number);
+          const dayOfWeek = parts.length === 3 ? new Date(parts[0], parts[1] - 1, parts[2]).getDay() : new Date(targetSlotDate).getDay();
+          const schedules = await db.staffSchedule.findMany({ where: { userId: targetStaffId, dayOfWeek } });
+          if (schedules && schedules.length > 0) {
+            const [h, m] = targetSlot.split(":").map(Number);
+            const slotMin = (h || 0) * 60 + (m || 0);
+            const onBreak = schedules.some(s => {
+              if (!s.breakStartTime || !s.breakEndTime) return false;
+              const [bh1, bm1] = s.breakStartTime.split(":").map(Number);
+              const [bh2, bm2] = s.breakEndTime.split(":").map(Number);
+              const bStart = (bh1 || 0) * 60 + (bm1 || 0);
+              const bEnd = (bh2 || 0) * 60 + (bm2 || 0);
+              return slotMin >= bStart && slotMin < bEnd;
+            });
+            if (onBreak) {
+              throw new ApiError(409, `The selected specialist is on break at ${targetSlot}. Please choose a different time slot.`);
+            }
+          }
+        } catch (e) {
+          if (e instanceof ApiError) throw e;
+        }
+
         const conflictStaff = await db.order.findFirst({
           where: {
             id: { not: id },
@@ -710,26 +800,42 @@ const updateOrder = async (db, id, { staffId, staffName, selectedSlot, selectedS
   const updateData = {};
   if (status !== undefined) updateData.status = (status === "REJECTED" ? "CANCELLED" : status);
 
+  // If rescheduling date or time, record previous slot info
+  const slotDateChanged = (selectedSlotDate !== undefined && selectedSlotDate && selectedSlotDate !== order.selectedSlotDate);
+  const slotTimeChanged = (selectedSlot !== undefined && selectedSlot && selectedSlot !== order.selectedSlot);
+  if (slotDateChanged || slotTimeChanged) {
+    updateData.previousSlot = order.selectedSlot || null;
+    updateData.previousSlotDate = order.selectedSlotDate || null;
+  }
+
   // Update specific slot inside slotDetails array if it exists
   let updatedSlotDetails = null;
   if (order.slotDetails && Array.isArray(order.slotDetails) && order.slotDetails.length > 0) {
     updatedSlotDetails = order.slotDetails.map(slot => {
       // If menuItemId matches, update that item's specialist and time allocation
       if (menuItemId && slot.menuItemId === menuItemId) {
+        const itemChanged = (selectedSlot !== undefined && selectedSlot && selectedSlot !== slot.selectedSlot) ||
+                            (selectedSlotDate !== undefined && selectedSlotDate && selectedSlotDate !== slot.selectedSlotDate);
         return {
           ...slot,
           staffId: staffId !== undefined ? staffId : slot.staffId,
           staffName: staffName !== undefined ? (staffName || null) : slot.staffName,
+          previousSlot: itemChanged ? (slot.selectedSlot || slot.previousSlot || null) : slot.previousSlot,
+          previousSlotDate: itemChanged ? (slot.selectedSlotDate || slot.previousSlotDate || null) : slot.previousSlotDate,
           selectedSlot: selectedSlot !== undefined ? selectedSlot : slot.selectedSlot,
           selectedSlotDate: selectedSlotDate !== undefined ? selectedSlotDate : slot.selectedSlotDate
         };
       }
       // If no menuItemId specified but there is only 1 slot item in slotDetails, update it
       if (!menuItemId && order.slotDetails.length === 1) {
+        const itemChanged = (selectedSlot !== undefined && selectedSlot && selectedSlot !== slot.selectedSlot) ||
+                            (selectedSlotDate !== undefined && selectedSlotDate && selectedSlotDate !== slot.selectedSlotDate);
         return {
           ...slot,
           staffId: staffId !== undefined ? staffId : slot.staffId,
           staffName: staffName !== undefined ? (staffName || null) : slot.staffName,
+          previousSlot: itemChanged ? (slot.selectedSlot || slot.previousSlot || null) : slot.previousSlot,
+          previousSlotDate: itemChanged ? (slot.selectedSlotDate || slot.previousSlotDate || null) : slot.previousSlotDate,
           selectedSlot: selectedSlot !== undefined ? selectedSlot : slot.selectedSlot,
           selectedSlotDate: selectedSlotDate !== undefined ? selectedSlotDate : slot.selectedSlotDate
         };
@@ -741,22 +847,31 @@ const updateOrder = async (db, id, { staffId, staffName, selectedSlot, selectedS
 
     // Update the matching OrderItem in the database
     if (menuItemId) {
+      const matchSlot = order.slotDetails?.find(s => s.menuItemId === menuItemId);
+      const itemChanged = (selectedSlot !== undefined && selectedSlot && selectedSlot !== matchSlot?.selectedSlot) ||
+                          (selectedSlotDate !== undefined && selectedSlotDate && selectedSlotDate !== matchSlot?.selectedSlotDate);
       await db.orderItem.updateMany({
         where: { orderId: id, menuItemId },
         data: {
           staffId: staffId !== undefined ? (staffId || null) : undefined,
           staffName: staffName !== undefined ? (staffName || null) : undefined,
+          previousSlot: itemChanged ? (matchSlot?.selectedSlot || undefined) : undefined,
+          previousSlotDate: itemChanged ? (matchSlot?.selectedSlotDate || undefined) : undefined,
           selectedSlot: selectedSlot !== undefined ? (selectedSlot || null) : undefined,
           selectedSlotDate: selectedSlotDate !== undefined ? (selectedSlotDate || null) : undefined
         }
       });
     } else if (order.slotDetails.length === 1) {
       const singleItem = order.slotDetails[0];
+      const itemChanged = (selectedSlot !== undefined && selectedSlot && selectedSlot !== singleItem?.selectedSlot) ||
+                          (selectedSlotDate !== undefined && selectedSlotDate && selectedSlotDate !== singleItem?.selectedSlotDate);
       await db.orderItem.updateMany({
         where: { orderId: id, menuItemId: singleItem.menuItemId },
         data: {
           staffId: staffId !== undefined ? (staffId || null) : undefined,
           staffName: staffName !== undefined ? (staffName || null) : undefined,
+          previousSlot: itemChanged ? (singleItem?.selectedSlot || undefined) : undefined,
+          previousSlotDate: itemChanged ? (singleItem?.selectedSlotDate || undefined) : undefined,
           selectedSlot: selectedSlot !== undefined ? (selectedSlot || null) : undefined,
           selectedSlotDate: selectedSlotDate !== undefined ? (selectedSlotDate || null) : undefined
         }
@@ -791,6 +906,8 @@ const updateOrder = async (db, id, { staffId, staffName, selectedSlot, selectedS
           staffName: updated.staffName,
           selectedSlot: updated.selectedSlot,
           selectedSlotDate: updated.selectedSlotDate,
+          previousSlot: updated.previousSlot || undefined,
+          previousSlotDate: updated.previousSlotDate || undefined,
           slotDetails: updated.slotDetails || undefined,
         }
       });
@@ -874,16 +991,19 @@ const handleOrderStatusLoyalty = async (db, updated, status, tenantId) => {
             return;
           }
 
-          let earnRate = 0.0;
+          let pointsToEarn = 0;
           if (pointsEligible) {
+            let earnRate = 0.0;
             if (updated.loyaltyEarnRate !== undefined && updated.loyaltyEarnRate !== null) {
               earnRate = Number(updated.loyaltyEarnRate);
             } else {
               earnRate = Number(tenant?.loyaltyEarnRate !== undefined && tenant?.loyaltyEarnRate !== null ? tenant.loyaltyEarnRate : 1.0);
             }
+            const { calculatePointsForOrder } = require("../../../shared/loyalty/loyaltyEligibility");
+            const ptsCalc = calculatePointsForOrder(updated.items, updated.total, earnRate, tenant);
+            pointsToEarn = ptsCalc.pointsToEarn;
           }
 
-          const pointsToEarn = earnRate > 0 ? Math.floor(updated.total * earnRate) : 0;
           await loyaltyService.earnPoints(db, targetCustomerId, pointsToEarn, description, tenantId, {
             orderId: updated.id,
             orderNumber: updated.orderNumber,

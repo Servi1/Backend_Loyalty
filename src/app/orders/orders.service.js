@@ -444,6 +444,25 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
     throw new ApiError(400, "One or more menu items are unavailable or not found");
   }
 
+  // Verify menu items are available at the ordering branch
+  for (const item of menuItems) {
+    let bIds = [];
+    if (Array.isArray(item.branchIds)) {
+      bIds = item.branchIds;
+    } else if (typeof item.branchIds === "string") {
+      try {
+        const parsed = JSON.parse(item.branchIds);
+        if (Array.isArray(parsed)) bIds = parsed;
+      } catch (e) {}
+    }
+    if (bIds.length > 0 && !bIds.includes(branchId)) {
+      throw new ApiError(400, `Item "${item.name}" is not available at this branch.`);
+    }
+    if (item.branchId && item.branchId !== branchId) {
+      throw new ApiError(400, `Item "${item.name}" is not available at this branch.`);
+    }
+  }
+
   let subtotal = 0;
   const orderItems = items
     .filter((item) => Boolean(item && (item.menuItemId || item.itemId || item.id)))
@@ -725,8 +744,14 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
 
           const currentCars = Array.isArray(appUser.cars) ? [...appUser.cars] : [];
           const exists = currentCars.some(
-            c => (cPlate && (c.plateNumber === cPlate || c.number === cPlate)) ||
-                 (!cPlate && cBrand && c.brand === cBrand)
+            c => (cPlate && (c.plateNumber === cPlate || c.plate === cPlate || c.carPlate === cPlate || c.number === cPlate || c.carNumber === cPlate)) ||
+                 (!cPlate && cBrand && (
+                   c.brand === cBrand ||
+                   c.model === cBrand ||
+                   (c.brand && c.model && `${c.brand} ${c.model}` === cBrand) ||
+                   c.name === cBrand ||
+                   c.carBrand === cBrand
+                 ))
           );
 
           if (!exists && (cPlate || cBrand)) {
@@ -809,6 +834,31 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
     if (!tenantObj?.subLoyalty || !tenantObj?.loyaltyEnabled || tenantObj?.loyaltyRedeemPoints === false) {
       throw new ApiError(400, "Loyalty points redemption is currently disabled for this brand.");
     }
+
+    // Check item eligibility for points redemption
+    let redeemEligibleIds = tenantObj?.loyaltyRedeemEligibleItemIds;
+    if (redeemEligibleIds === undefined || redeemEligibleIds === null) {
+      try {
+        const rows = await mainPrisma.$queryRawUnsafe(
+          'SELECT "loyaltyRedeemEligibleItemIds" FROM "Tenant" WHERE id = $1',
+          tenantId
+        );
+        redeemEligibleIds = rows?.[0]?.loyaltyRedeemEligibleItemIds || null;
+      } catch (_) {}
+    }
+
+    if (Array.isArray(redeemEligibleIds)) {
+      const eligibleSet = new Set(redeemEligibleIds);
+      for (const item of orderItems) {
+        const itemId = item.menuItemId || item.id;
+        if (!eligibleSet.has(itemId)) {
+          const menuItem = menuItems.find((m) => m.id === itemId);
+          const itemName = menuItem?.name || 'Selected item';
+          throw new ApiError(400, `Item "${itemName}" cannot be purchased with loyalty points.`);
+        }
+      }
+    }
+
     const redeemRate = Number(tenantObj?.loyaltyRedeemRate || 100.0);
     const pointsCost = Math.round(subtotal * redeemRate);
     const wallet = await loyaltyService.getWallet(db, targetUserId, tenantId);
@@ -857,9 +907,18 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
       const tenantObj = tenant || (await mainPrisma.tenant.findUnique({ where: { id: tenantId } }));
       if (tenantObj) {
         feeRate = resolveTenantFeeRate(tenantObj, orderSource);
-        const isPointsActive = Boolean(tenantObj.subLoyalty && tenantObj.loyaltyEnabled && tenantObj.loyaltyAddPoints !== false);
-        if (isPointsActive) {
-          orderLoyaltyEarnRate = Number(tenantObj.loyaltyEarnRate !== undefined && tenantObj.loyaltyEarnRate !== null ? tenantObj.loyaltyEarnRate : 1.0);
+        const { calculatePointsForOrder } = require("../../shared/loyalty/loyaltyEligibility");
+        const isPointsConfigActive = Boolean(tenantObj.subLoyalty && tenantObj.loyaltyEnabled && tenantObj.loyaltyAddPoints !== false);
+        let isPointsActive = false;
+        if (isPointsConfigActive) {
+          const tenantEarnRate = Number(tenantObj.loyaltyEarnRate !== undefined && tenantObj.loyaltyEarnRate !== null ? tenantObj.loyaltyEarnRate : 1.0);
+          const ptsCalc = calculatePointsForOrder(orderItems, total, tenantEarnRate, tenantObj);
+          if (ptsCalc.isEligible && ptsCalc.pointsToEarn > 0) {
+            isPointsActive = true;
+            orderLoyaltyEarnRate = tenantEarnRate;
+          } else {
+            orderLoyaltyEarnRate = 0.0;
+          }
         } else {
           orderLoyaltyEarnRate = 0.0;
         }
@@ -966,7 +1025,19 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
         paymentMethod: paymentMethod || "cash",
         pointsRedeemed: pointsRedeemed,
         customOrderTypeId: customOrderTypeId || null,
-        items: { create: orderItems },
+        items: {
+          create: orderItems.map((oi) => ({
+            menuItemId: oi.menuItemId,
+            quantity: oi.quantity || 1,
+            price: oi.price,
+            notes: oi.notes || null,
+            selectedModifiers: oi.selectedModifiers || [],
+            staffId: oi.staffId || null,
+            staffName: oi.staffName || null,
+            selectedSlot: oi.selectedSlot || null,
+            selectedSlotDate: oi.selectedSlotDate || null,
+          })),
+        },
       },
       include: {
         items: { include: { menuItem: true } },
@@ -1044,6 +1115,8 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
                   tenantId
                 }
               });
+              const { pushStampPassUpdate } = require("../../services/appleWallet.service");
+              pushStampPassUpdate(appUserId, tenantId).catch(() => {});
             }
           }
         } else {
@@ -1078,15 +1151,18 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
 
       if (pointsEligible || stampsEligible) {
         let effectiveEarnRate = 0.0;
+        let pointsEarned = 0;
         if (pointsEligible) {
           if (order.loyaltyEarnRate !== undefined && order.loyaltyEarnRate !== null) {
             effectiveEarnRate = Number(order.loyaltyEarnRate);
           } else {
             effectiveEarnRate = Number(tenant?.loyaltyEarnRate !== undefined && tenant?.loyaltyEarnRate !== null ? tenant.loyaltyEarnRate : 1.0);
           }
+          const { calculatePointsForOrder } = require("../../shared/loyalty/loyaltyEligibility");
+          const ptsCalc = calculatePointsForOrder(order.items || orderItems, order.total, effectiveEarnRate, tenant);
+          pointsEarned = ptsCalc.pointsToEarn;
         }
 
-        const pointsEarned = effectiveEarnRate > 0 ? Math.floor(order.total * effectiveEarnRate) : 0;
         await loyaltyService.earnPoints(
           db,
           finalCustomerId || userId,

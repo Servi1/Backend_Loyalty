@@ -41,6 +41,7 @@ const brandsRoutes   = require("./brands/brands.routes");
 const cartRoutes     = require("./cart/cart.routes");
 const supportRoutes  = require("./support/appSupport.routes");
 const stampRoutes    = require("./stamp/stamp.routes");
+const appleWalletRoutes = require("./appleWallet/appleWallet.routes");
 const categoriesRoutes = require("./categories/categories.routes");
 const { requireAppTenant } = require("./middlewares/appTenant.middleware");
 const router = Router({ mergeParams: true });
@@ -51,17 +52,16 @@ const settingsService = require("../web/admin/settings/settings.service");
 router.get("/global-banners", async (req, res, next) => {
   try {
     const bannersData = await settingsService.getGlobalBanners();
-    const top = Array.isArray(bannersData?.topBanners) ? bannersData.topBanners : [];
-    const bottom = Array.isArray(bannersData?.bottomBanners) ? bannersData.bottomBanners : [];
-    const activeTop = top.filter((b) => b.isActive && b.imageUrl);
-    const activeBottom = bottom.filter((b) => b.isActive && b.imageUrl);
+    const all = Array.isArray(bannersData?.banners) ? bannersData.banners : [];
+    const activeBanners = all.filter((b) => b.isActive && b.imageUrl);
     res.json({
       success: true,
       data: {
-        topBanners: activeTop,
-        bottomBanners: activeBottom,
+        banners: activeBanners,
+        topBanners: activeBanners,
+        bottomBanners: [],
       },
-      banners: activeTop,
+      banners: activeBanners,
     });
   } catch (err) {
     next(err);
@@ -72,8 +72,9 @@ router.get("/qr/resolve", branchCtrl.resolveQrToken);
 router.post("/qr/resolve", branchCtrl.resolveQrToken);
 router.post("/qr/encode", branchCtrl.encodeQrTokenEndpoint);
 
-router.use("/stamp",      stampRoutes);
-router.use("/auth",       authRoutes);
+router.use("/stamp",        stampRoutes);
+router.use("/apple-wallet", appleWalletRoutes);
+router.use("/auth",         authRoutes);
 router.use("/profile",    profileRoutes);
 router.use("/menu",       requireAppTenant, menuRoutes);
 router.use("/branches",   requireAppTenant, branchRoutes);

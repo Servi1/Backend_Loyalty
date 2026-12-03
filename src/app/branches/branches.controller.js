@@ -7,9 +7,25 @@ const { getTenantClient } = require("../../config/tenantManager");
 
 const getAll = catchAsync(async (req, res) => {
   const branches = await branchesService.getBranches(req.tenantDb);
+  let redeemEligibleIds = req.tenant?.loyaltyRedeemEligibleItemIds;
+  let redeemEligibleNames = req.tenant?.loyaltyRedeemEligibleItemNames;
+  if ((redeemEligibleIds === undefined || redeemEligibleIds === null) && req.tenant?.id) {
+    try {
+      const rows = await mainPrisma.$queryRawUnsafe(
+        'SELECT "loyaltyRedeemEligibleItemIds", "loyaltyRedeemEligibleItemNames" FROM "Tenant" WHERE id = $1',
+        req.tenant.id
+      );
+      if (rows && rows[0]) {
+        redeemEligibleIds = rows[0].loyaltyRedeemEligibleItemIds || null;
+        redeemEligibleNames = rows[0].loyaltyRedeemEligibleItemNames || null;
+      }
+    } catch (_) {}
+  }
+
   const isLoyaltySubscribed = Boolean(req.tenant?.subLoyalty);
   const isLoyaltyEnabled = isLoyaltySubscribed && Boolean(req.tenant?.loyaltyEnabled);
-  const isLoyaltyAddPoints = isLoyaltyEnabled && (req.tenant?.loyaltyAddPoints !== false);
+  const hasEligibleItems = Array.isArray(req.tenant?.loyaltyEligibleItemIds) && req.tenant.loyaltyEligibleItemIds.length > 0;
+  const isLoyaltyAddPoints = isLoyaltyEnabled && (req.tenant?.loyaltyAddPoints !== false) && hasEligibleItems;
   const isLoyaltyRedeemPoints = isLoyaltyEnabled && (req.tenant?.loyaltyRedeemPoints !== false);
   const earnRate = isLoyaltyAddPoints ? Number(req.tenant?.loyaltyEarnRate !== undefined && req.tenant?.loyaltyEarnRate !== null ? req.tenant.loyaltyEarnRate : 1.0) : 0.0;
   const redeemRate = Number(req.tenant?.loyaltyRedeemRate || 100.0);
@@ -21,6 +37,8 @@ const getAll = catchAsync(async (req, res) => {
     loyaltyRedeemPoints: isLoyaltyRedeemPoints,
     loyaltyEarnRate: earnRate,
     loyaltyRedeemRate: redeemRate,
+    loyaltyRedeemEligibleItemIds: redeemEligibleIds || null,
+    loyaltyRedeemEligibleItemNames: redeemEligibleNames || null,
     imageUrl: getAppImageURL(branch.imageUrl),
     menuBannerUrl: getAppImageURL(branch.menuBannerUrl),
     receiptLogoUrl: getAppImageURL(branch.receiptLogoUrl),
@@ -30,7 +48,8 @@ const getAll = catchAsync(async (req, res) => {
       subPos: req.tenant.subPos,
       subKds: req.tenant.subKds,
       subCds: req.tenant.subCds,
-      subAppServi: req.tenant.subAppServi
+      subAppServi: req.tenant.subAppServi,
+      ordersEnabled: req.tenant.ordersEnabled
     },
     tenantSettings: {
       logoUrl: getAppImageURL(req.tenant.logoUrl),
@@ -46,6 +65,8 @@ const getAll = catchAsync(async (req, res) => {
       heroTitle: req.tenant.heroTitle,
       heroSubtitle: req.tenant.heroSubtitle,
       vatPercentage: req.tenant.vatPercentage,
+      loyaltyRedeemEligibleItemIds: redeemEligibleIds || null,
+      loyaltyRedeemEligibleItemNames: redeemEligibleNames || null,
     }
   }));
   res.json({ success: true, data });
@@ -53,9 +74,25 @@ const getAll = catchAsync(async (req, res) => {
 
 const getOne = catchAsync(async (req, res) => {
   const branch = await branchesService.getBranch(req.tenantDb, req.params.branchId);
+  let redeemEligibleIds = req.tenant?.loyaltyRedeemEligibleItemIds;
+  let redeemEligibleNames = req.tenant?.loyaltyRedeemEligibleItemNames;
+  if ((redeemEligibleIds === undefined || redeemEligibleIds === null) && req.tenant?.id) {
+    try {
+      const rows = await mainPrisma.$queryRawUnsafe(
+        'SELECT "loyaltyRedeemEligibleItemIds", "loyaltyRedeemEligibleItemNames" FROM "Tenant" WHERE id = $1',
+        req.tenant.id
+      );
+      if (rows && rows[0]) {
+        redeemEligibleIds = rows[0].loyaltyRedeemEligibleItemIds || null;
+        redeemEligibleNames = rows[0].loyaltyRedeemEligibleItemNames || null;
+      }
+    } catch (_) {}
+  }
+
   const isLoyaltySubscribed = Boolean(req.tenant?.subLoyalty);
   const isLoyaltyEnabled = isLoyaltySubscribed && Boolean(req.tenant?.loyaltyEnabled);
-  const isLoyaltyAddPoints = isLoyaltyEnabled && (req.tenant?.loyaltyAddPoints !== false);
+  const hasEligibleItems = Array.isArray(req.tenant?.loyaltyEligibleItemIds) && req.tenant.loyaltyEligibleItemIds.length > 0;
+  const isLoyaltyAddPoints = isLoyaltyEnabled && (req.tenant?.loyaltyAddPoints !== false) && hasEligibleItems;
   const isLoyaltyRedeemPoints = isLoyaltyEnabled && (req.tenant?.loyaltyRedeemPoints !== false);
   const earnRate = isLoyaltyAddPoints ? Number(req.tenant?.loyaltyEarnRate !== undefined && req.tenant?.loyaltyEarnRate !== null ? req.tenant.loyaltyEarnRate : 1.0) : 0.0;
   const redeemRate = Number(req.tenant?.loyaltyRedeemRate || 100.0);
@@ -69,6 +106,8 @@ const getOne = catchAsync(async (req, res) => {
       loyaltyRedeemPoints: isLoyaltyRedeemPoints,
       loyaltyEarnRate: earnRate,
       loyaltyRedeemRate: redeemRate,
+      loyaltyRedeemEligibleItemIds: redeemEligibleIds || null,
+      loyaltyRedeemEligibleItemNames: redeemEligibleNames || null,
       imageUrl: getAppImageURL(branch.imageUrl),
       menuBannerUrl: getAppImageURL(branch.menuBannerUrl),
       receiptLogoUrl: getAppImageURL(branch.receiptLogoUrl),
@@ -95,6 +134,8 @@ const getOne = catchAsync(async (req, res) => {
         heroTitle: req.tenant.heroTitle,
         heroSubtitle: req.tenant.heroSubtitle,
         vatPercentage: req.tenant.vatPercentage,
+        loyaltyRedeemEligibleItemIds: redeemEligibleIds || null,
+        loyaltyRedeemEligibleItemNames: redeemEligibleNames || null,
       }
     } 
   });
@@ -240,6 +281,22 @@ const encodeQrTokenEndpoint = catchAsync(async (req, res) => {
   res.json({ success: true, token });
 });
 
-module.exports = { getAll, getOne, getStaff, getStaffSlots, getScheduleSlots, getBranchDiscounts, resolveQrToken, encodeQrTokenEndpoint };
+const getBranchPager = catchAsync(async (req, res) => {
+  const pagersService = require("../../web/tenant/pagers/pagers.service");
+  await pagersService.ensureTables(req.tenantDb);
+  const rows = await req.tenantDb.$queryRawUnsafe(`
+    SELECT id, name, "nameAr", "deviceKey", "isActive"
+    FROM "PagerDevice"
+    WHERE "branchId" = $1 AND "isActive" = true
+    ORDER BY "createdAt" ASC
+    LIMIT 1
+  `, req.params.branchId).catch(() => []);
+  res.json({
+    success: true,
+    data: rows && rows.length > 0 ? rows[0] : null,
+  });
+});
+
+module.exports = { getAll, getOne, getBranchPager, getStaff, getStaffSlots, getScheduleSlots, getBranchDiscounts, resolveQrToken, encodeQrTokenEndpoint };
 
 
