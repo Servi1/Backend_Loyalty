@@ -47,6 +47,14 @@ const remove = catchAsync(async (req, res) => {
 });
 
 const getProfile = catchAsync(async (req, res) => {
+  if (!req.tenant) {
+    const fallbackTenantId = req.user?.tenantId;
+    if (fallbackTenantId) {
+      const tenant = await tenantsService.getById(fallbackTenantId);
+      return res.json({ success: true, data: tenant });
+    }
+    return res.status(400).json({ success: false, message: "Tenant context is required" });
+  }
   res.json({ success: true, data: req.tenant });
 });
 
@@ -80,7 +88,11 @@ const getInvoices = catchAsync(async (req, res) => {
 });
 
 const updateProfile = catchAsync(async (req, res) => {
-  const updated = await tenantsService.update(req.tenant.id, req.body);
+  const targetTenantId = req.tenant?.id || req.user?.tenantId;
+  if (!targetTenantId) {
+    return res.status(400).json({ success: false, message: "Tenant context is required" });
+  }
+  const updated = await tenantsService.update(targetTenantId, req.body);
   res.json({ success: true, data: updated });
 });
 

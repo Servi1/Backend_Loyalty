@@ -661,3 +661,17 @@ model TenantPaymentAttempt {
   @@index([invoiceId])
   @@index([tenantId])
 }
+
+model AppleWalletRegistration {
+  id                      String   @id @default(uuid())
+  deviceLibraryIdentifier String
+  pushToken               String
+  passTypeIdentifier      String
+  serialNumber            String
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+
+  @@unique([deviceLibraryIdentifier, passTypeIdentifier, serialNumber])
+  @@index([passTypeIdentifier, serialNumber])
+  @@index([deviceLibraryIdentifier, passTypeIdentifier])
+}

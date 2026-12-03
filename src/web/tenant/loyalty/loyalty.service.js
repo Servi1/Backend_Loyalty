@@ -368,6 +368,11 @@ const earnPoints = async (db, customerId, points, description, tenantId, opts = 
     }),
   ]);
 
+  if (earnedStampsCount > 0 && targetTenantId) {
+    const { pushStampPassUpdate } = require("../../../services/appleWallet.service");
+    pushStampPassUpdate(customerId, targetTenantId).catch(() => {});
+  }
+
   return updatedWallet;
 };
 
@@ -1291,6 +1296,11 @@ const adjustCustomerLoyalty = async (db, tenantId, data, currentUser) => {
           tenantId: resolvedTenantId,
         },
       });
+    }
+
+    if (resolvedTenantId) {
+      const { pushStampPassUpdate } = require("../../../services/appleWallet.service");
+      pushStampPassUpdate(customer.id, resolvedTenantId).catch(() => {});
     }
   }
 

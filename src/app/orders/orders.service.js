@@ -1115,6 +1115,8 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
                   tenantId
                 }
               });
+              const { pushStampPassUpdate } = require("../../services/appleWallet.service");
+              pushStampPassUpdate(appUserId, tenantId).catch(() => {});
             }
           }
         } else {
