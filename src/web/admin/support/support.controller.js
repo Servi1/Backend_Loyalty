@@ -1,4 +1,5 @@
 const catchAsync = require("../../../utils/catchAsync");
+const ApiError = require("../../../utils/ApiError");
 const supportService = require("./support.service");
 
 const getTickets = catchAsync(async (req, res) => {
@@ -45,7 +46,11 @@ const updateTicketStatus = catchAsync(async (req, res) => {
     const io = req.app.get("io");
     if (io) {
       io.to(`ticket:${ticket.id}`).emit("support:status_changed", ticket);
+      io.to("admin_support").emit("support:status_changed", ticket);
       io.to("admin_support").emit("support:ticket_updated", ticket);
+      if (ticket.appUserId) {
+        io.to(`user:${ticket.appUserId}`).emit("support:status_changed", ticket);
+      }
     }
   } catch (err) {
     console.error("[SUPPORT SOCKET] Status update emit failed:", err.message);
@@ -88,6 +93,30 @@ const clearAllTickets = catchAsync(async (req, res) => {
   res.json({ success: true, message: "All support tickets and messages cleared successfully", data: result });
 });
 
+/**
+ * POST /api/admin/support/upload
+ * Super Admin uploads image attachment for support chat
+ */
+const uploadAttachment = catchAsync(async (req, res) => {
+  const file = req.file || (req.files && req.files[0]);
+  if (!file) {
+    throw new ApiError(400, "No support attachment image provided");
+  }
+
+  const imageUrl = `/uploads/support/${file.filename}`;
+
+  res.status(201).json({
+    success: true,
+    imageUrl,
+    data: {
+      imageUrl,
+      filename: file.filename,
+      originalName: file.originalname,
+      size: file.size,
+    },
+  });
+});
+
 module.exports = {
   getTickets,
   getTicketById,
@@ -96,4 +125,5 @@ module.exports = {
   startChatWithCustomer,
   getRegisteredCustomers,
   clearAllTickets,
+  uploadAttachment,
 };
