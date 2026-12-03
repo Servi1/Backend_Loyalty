@@ -103,6 +103,42 @@ const resolveTenant = async (tenantId) => {
 };
 
 /**
+ * Net points redeemed today for a wallet:
+ * sums negative redemption transactions (excluding earned-point reversals)
+ * minus any refunded redeemed points from cancelled/refunded orders today.
+ */
+const getRedeemedToday = async (walletId) => {
+  if (!walletId) return 0;
+  const startOfDay = new Date();
+  startOfDay.setHours(0, 0, 0, 0);
+
+  const [redeemAgg, refundAgg] = await Promise.all([
+    mainPrisma.walletTransaction.aggregate({
+      _sum: { points: true },
+      where: {
+        walletId,
+        points: { lt: 0 },
+        createdAt: { gte: startOfDay },
+        NOT: { description: { startsWith: "Reversed Earned Points" } },
+      },
+    }),
+    mainPrisma.walletTransaction.aggregate({
+      _sum: { points: true },
+      where: {
+        walletId,
+        points: { gt: 0 },
+        createdAt: { gte: startOfDay },
+        description: { startsWith: "Refunded Redeemed Points" },
+      },
+    }),
+  ]);
+
+  const grossRedeemed = Math.abs(redeemAgg._sum.points || 0);
+  const refundedRedeemed = Math.abs(refundAgg._sum.points || 0);
+  return Math.max(0, grossRedeemed - refundedRedeemed);
+};
+
+/**
  * Award points to a user (e.g. after order completion).
  */
 const earnPoints = async (db, customerId, points, description, tenantId, opts = {}) => {
@@ -316,19 +352,7 @@ const redeemPoints = async (db, customerId, points, description, tenantId, opts 
   }
 
   if (customerTier.dailyCapType === "capped" && Number(customerTier.dailyCap) > 0) {
-    const startOfDay = new Date();
-    startOfDay.setHours(0, 0, 0, 0);
-
-    const todayRedeemTxs = await mainPrisma.walletTransaction.aggregate({
-      _sum: { points: true },
-      where: {
-        walletId: wallet.id,
-        points: { lt: 0 },
-        createdAt: { gte: startOfDay },
-      },
-    });
-
-    const redeemedToday = Math.abs(todayRedeemTxs._sum.points || 0);
+    const redeemedToday = await getRedeemedToday(wallet.id);
     const dailyCap = Number(customerTier.dailyCap);
     const remainingRedeemCap = Math.max(0, dailyCap - redeemedToday);
 
@@ -749,21 +773,7 @@ const getWallet = async (db, userId, tenantId = null) => {
   if (currentTier.dailyCapType === "blocked" || Number(currentTier.dailyCap) === 0) {
     remainingDailyCap = 0;
   } else if (currentTier.dailyCapType === "capped" && Number(currentTier.dailyCap) > 0) {
-    const startOfDay = new Date();
-    startOfDay.setHours(0, 0, 0, 0);
-
-    let redeemedToday = 0;
-    if (targetWallet?.id) {
-      const todayRedeem = await mainPrisma.walletTransaction.aggregate({
-        _sum: { points: true },
-        where: {
-          walletId: targetWallet.id,
-          points: { lt: 0 },
-          createdAt: { gte: startOfDay },
-        }
-      });
-      redeemedToday = Math.abs(todayRedeem._sum.points || 0);
-    }
+    const redeemedToday = targetWallet?.id ? await getRedeemedToday(targetWallet.id) : 0;
     const dailyCap = Number(currentTier.dailyCap);
     remainingDailyCap = Math.max(0, dailyCap - redeemedToday);
   } else if (currentTier.dailyCapType === "unlimited") {
@@ -1615,21 +1625,7 @@ const lookupWalletByPhone = async (db, tenantId, phone) => {
     }).catch(e => console.error("Auto-sync wallet tier failed:", e.message));
   }
 
-  let redeemedToday = 0;
-  if (wallet.id) {
-    const startOfDay = new Date();
-    startOfDay.setHours(0, 0, 0, 0);
-
-    const todayRedeemTxs = await mainPrisma.walletTransaction.aggregate({
-      _sum: { points: true },
-      where: {
-        walletId: wallet.id,
-        points: { lt: 0 },
-        createdAt: { gte: startOfDay },
-      },
-    });
-    redeemedToday = Math.abs(todayRedeemTxs._sum.points || 0);
-  }
+  const redeemedToday = wallet.id ? await getRedeemedToday(wallet.id) : 0;
 
   const dailyCap = Number(customerTier.dailyCap || 0);
   const remainingDailyCap = customerTier.dailyCapType === "unlimited"
