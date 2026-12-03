@@ -1040,6 +1040,11 @@ const redeemRewardCoupon = async ({ code, customerId, tenantId, branchId = null 
     });
   }
 
+  if (coupon.appUserId && coupon.tenantId) {
+    const { pushStampPassUpdate } = require("../../services/appleWallet.service");
+    pushStampPassUpdate(coupon.appUserId, coupon.tenantId).catch(() => {});
+  }
+
   // 4. Create an order without payment with the menu item associated with the generated coupon, directly COMPLETED
   let createdOrder = null;
   let targetMenuItem = null;

@@ -299,6 +299,11 @@ const earnPoints = async (db, customerId, points, description, tenantId, opts = 
     }),
   ]);
 
+  if (earnedStampsCount > 0 && targetTenantId) {
+    const { pushStampPassUpdate } = require("../../services/appleWallet.service");
+    pushStampPassUpdate(customerId, targetTenantId).catch(() => {});
+  }
+
   return updatedWallet;
 };
 

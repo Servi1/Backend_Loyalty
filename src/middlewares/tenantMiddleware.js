@@ -1,3 +1,5 @@
+const jwt = require("jsonwebtoken");
+const config = require("../config");
 const ApiError = require("../utils/ApiError");
 const mainPrisma = require("../config/prisma");
 const { getTenantClient } = require("../config/tenantManager");
@@ -51,12 +53,33 @@ const extractTenant = async (req, _res, next) => {
     tenant.subscriptionPaused = subscriptionPaused;
 
     // Account Status check (allow Super Admin routes even if tenant is inactive)
-    const isSuperAdmin = Boolean(
+    let isSuperAdmin = Boolean(
       req.admin ||
       (req.user?.role &&
         (String(req.user.role).toUpperCase() === "SUPER_ADMIN" ||
          String(req.user.role).startsWith("admin-role-")))
     );
+
+    // extractTenant often runs before authenticate() on /tenant/:tenantId routes,
+    // so check the Bearer token here before blocking an inactive tenant for a Super Admin.
+    if (!tenant.isActive && !isSuperAdmin) {
+      const authHeader = req.headers.authorization;
+      if (authHeader && authHeader.startsWith("Bearer ")) {
+        try {
+          const token = authHeader.split(" ")[1];
+          const decoded = jwt.verify(token, config.jwt.secret);
+          if (decoded?.type === "super_admin" && decoded?.sub) {
+            const admin = await mainPrisma.superAdmin.findUnique({ where: { id: decoded.sub } });
+            if (admin) {
+              isSuperAdmin = true;
+            }
+          }
+        } catch {
+          // Invalid/expired token will be handled by authenticate()
+        }
+      }
+    }
+
     if (!tenant.isActive && !isSuperAdmin) {
       return next(new ApiError(403, "Account inactive. Your brand account has been deactivated by administration. Please contact support."));
     }

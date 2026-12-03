@@ -5,6 +5,8 @@
 
 const fs = require("fs");
 const path = require("path");
+const crypto = require("crypto");
+const http2 = require("http2");
 const { PKPass } = require("passkit-generator");
 const mainPrisma = require("../config/prisma");
 const ApiError = require("../utils/ApiError");
@@ -583,10 +585,20 @@ const generateCustomerStampPass = async ({ customerId, tenantId, phone, token })
     ? `SRV · ${pLast8.slice(0, 4)} · ${pLast8.slice(4)}`
     : `SRV · ${phoneDigits.slice(-4) || "LOYALTY"}`;
 
+  const serialNumber = `stamp_${user.id}_${tenant.id}`;
+  const passTypeIdentifier = process.env.APPLE_PASS_TYPE_ID || "pass.servi.Pass.Type.ID.wallet";
+  const webServiceBaseUrl = (
+    process.env.APPLE_WALLET_WEB_SERVICE_URL ||
+    process.env.PUBLIC_API_URL ||
+    "https://test-api.intgservi.com/api"
+  ).replace(/\/+$/, "");
+
   const passJson = {
-    passTypeIdentifier: process.env.APPLE_PASS_TYPE_ID || "pass.servi.Pass.Type.ID.wallet",
+    passTypeIdentifier,
     teamIdentifier: process.env.APPLE_TEAM_ID || "2CC693L34B",
-    serialNumber: `stamp_${user.id}_${tenant.id}`,
+    serialNumber,
+    webServiceURL: `${webServiceBaseUrl}/app/apple-wallet`,
+    authenticationToken: computePassAuthToken(serialNumber),
     organizationName: brandName,
     description: `${brandName} Stamp Card`,
     formatVersion: 1,
@@ -601,6 +613,7 @@ const generateCustomerStampPass = async ({ customerId, tenantId, phone, token })
           label: "STAMPS",
           value: `${currentStamps}/${requiredStamps}`,
           textAlignment: "PKTextAlignmentRight",
+          changeMessage: "Stamps updated: %@",
         },
       ],
       secondaryFields: [
@@ -609,6 +622,7 @@ const generateCustomerStampPass = async ({ customerId, tenantId, phone, token })
           label: "NEXT REWARD",
           value: rewardText,
           textAlignment: "PKTextAlignmentLeft",
+          changeMessage: "Next reward: %@",
         },
         {
           key: "member",
@@ -700,8 +714,144 @@ const generateCustomerStampPass = async ({ customerId, tenantId, phone, token })
   };
 };
 
+const computePassAuthToken = (serialNumber) => {
+  const secret =
+    process.env.APPLE_PASS_AUTH_SECRET ||
+    process.env.JWT_SECRET ||
+    "servi-apple-wallet-secret";
+  return crypto
+    .createHmac("sha256", secret)
+    .update(String(serialNumber))
+    .digest("hex")
+    .slice(0, 32);
+};
+
+const verifyPassAuthToken = (serialNumber, authorizationHeader) => {
+  if (!authorizationHeader || !authorizationHeader.startsWith("ApplePass ")) {
+    return false;
+  }
+  const provided = authorizationHeader.slice("ApplePass ".length).trim();
+  const expected = computePassAuthToken(serialNumber);
+  if (provided.length !== expected.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(expected));
+};
+
+const sendApnsEmptyPush = (pushToken, passTypeIdentifier, certs) => {
+  return new Promise((resolve) => {
+    const apnsHost =
+      process.env.APPLE_APNS_SANDBOX === "true"
+        ? "https://api.sandbox.push.apple.com"
+        : "https://api.push.apple.com";
+
+    let client;
+    try {
+      client = http2.connect(apnsHost, {
+        cert: certs.signerCert,
+        key: certs.signerKey,
+      });
+    } catch (err) {
+      return resolve({ ok: false, status: 0, error: err.message });
+    }
+
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      try {
+        client.close();
+      } catch {}
+      resolve(result);
+    };
+
+    client.on("error", (err) => {
+      finish({ ok: false, status: 0, error: err.message });
+    });
+
+    const req = client.request({
+      ":method": "POST",
+      ":path": `/3/device/${encodeURIComponent(pushToken)}`,
+      "apns-topic": passTypeIdentifier,
+      "apns-push-type": "background",
+      "content-type": "application/json",
+    });
+
+    let status = 0;
+    let body = "";
+    req.on("response", (headers) => {
+      status = Number(headers[":status"] || 0);
+    });
+    req.on("data", (chunk) => {
+      body += chunk.toString();
+    });
+    req.on("end", () => {
+      finish({ ok: status >= 200 && status < 300, status, body });
+    });
+    req.on("error", (err) => {
+      finish({ ok: false, status: 0, error: err.message });
+    });
+
+    req.setTimeout(5000, () => {
+      try {
+        req.close();
+      } catch {}
+      finish({ ok: false, status: 0, error: "APNs timeout" });
+    });
+
+    req.write("{}");
+    req.end();
+  });
+};
+
+/**
+ * Notify all registered iOS devices that a customer's stamp card pass changed.
+ * Safe to call fire-and-forget; never throws.
+ */
+const pushStampPassUpdate = async (customerId, tenantId) => {
+  try {
+    if (!customerId || !tenantId || !mainPrisma.appleWalletRegistration) return;
+
+    const serialNumber = `stamp_${customerId}_${tenantId}`;
+    const passTypeIdentifier =
+      process.env.APPLE_PASS_TYPE_ID || "pass.servi.Pass.Type.ID.wallet";
+
+    const registrations = await mainPrisma.appleWalletRegistration.findMany({
+      where: { passTypeIdentifier, serialNumber },
+    });
+
+    if (!registrations || registrations.length === 0) return;
+
+    await mainPrisma.appleWalletRegistration.updateMany({
+      where: { passTypeIdentifier, serialNumber },
+      data: { updatedAt: new Date() },
+    });
+
+    const certs = loadCertificates();
+    await Promise.all(
+      registrations.map(async (reg) => {
+        const res = await sendApnsEmptyPush(reg.pushToken, passTypeIdentifier, certs);
+        if (!res.ok) {
+          console.warn(
+            `[APPLE WALLET APNs] Push failed for ${serialNumber} (status ${res.status}):`,
+            res.body || res.error
+          );
+          if (res.status === 410 || (res.body && res.body.includes("BadDeviceToken"))) {
+            await mainPrisma.appleWalletRegistration
+              .delete({ where: { id: reg.id } })
+              .catch(() => {});
+          }
+        }
+      })
+    );
+  } catch (err) {
+    console.warn("[APPLE WALLET APNs] pushStampPassUpdate error:", err.message);
+  }
+};
+
 module.exports = {
   generateCouponPass,
   generateCustomerStampPass,
   createStampStripSvg,
+  computePassAuthToken,
+  verifyPassAuthToken,
+  pushStampPassUpdate,
 };
