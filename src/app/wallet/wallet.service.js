@@ -925,6 +925,7 @@ const getAllWallets = async (db, userId) => {
       activeCoupon: coupon ? {
         id: coupon.id,
         code: coupon.code,
+        status: coupon.status,
         prizeLabel: coupon.prizeLabel,
         prizeImageUrl: coupon.prizeImageUrl || null,
         menuItemId: coupon.menuItemId || null,

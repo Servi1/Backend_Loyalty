@@ -793,48 +793,32 @@ const getEligibleItemsHistory = async ({ customerId, tenantId }) => {
     OR.push({ customerPhone: { in: candidates } });
   }
 
-  // Find customer's completed orders
-  const orders = await tenantDb.order.findMany({
+  // Query distinct eligible menu items across all of the customer's completed orders (no order-count cap)
+  const orderedItems = await tenantDb.orderItem.findMany({
     where: {
-      OR,
-      status: "COMPLETED",
+      ...(eligibleIds.length > 0 ? { menuItemId: { in: eligibleIds } } : {}),
+      order: {
+        OR,
+        status: "COMPLETED",
+      },
     },
-    include: {
-      items: true,
+    distinct: ["menuItemId"],
+    select: {
+      menuItem: {
+        select: {
+          id: true,
+          name: true,
+          nameAr: true,
+          description: true,
+          descriptionAr: true,
+          price: true,
+          imageUrl: true,
+        },
+      },
     },
-    orderBy: { createdAt: "desc" },
-    take: 50,
   });
 
-  const purchasedItemIds = new Set();
-  for (const o of orders) {
-    for (const it of o.items || []) {
-      if (it.menuItemId && (eligibleIds.length === 0 || eligibleIds.includes(String(it.menuItemId)))) {
-        purchasedItemIds.add(String(it.menuItemId));
-      }
-    }
-  }
-
-  // Only show menu items that the customer has actually ordered from the eligible list
-  const targetIds = Array.from(purchasedItemIds);
-
-  let items = [];
-  if (targetIds.length > 0) {
-    items = await tenantDb.menuItem.findMany({
-      where: {
-        id: { in: targetIds },
-      },
-      select: {
-        id: true,
-        name: true,
-        nameAr: true,
-        description: true,
-        descriptionAr: true,
-        price: true,
-        imageUrl: true,
-      },
-    });
-  }
+  const items = orderedItems.map((row) => row.menuItem).filter(Boolean);
 
   return {
     items,
