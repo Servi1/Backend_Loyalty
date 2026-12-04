@@ -780,7 +780,29 @@ const getEligibleItemsHistory = async ({ customerId, tenantId }) => {
 
   const stampList = Array.isArray(tenant.stampPrograms) ? tenant.stampPrograms : [];
   const stampProg = stampList[0] || null;
-  const eligibleIds = Array.isArray(stampProg?.eligibleItemIds) ? stampProg.eligibleItemIds.map(String) : [];
+  const eligibleIds = Array.isArray(stampProg?.eligibleItemIds) ? stampProg.eligibleItemIds.map(String).filter(Boolean) : [];
+  const eligibleNames = Array.isArray(stampProg?.eligibleItemNames)
+    ? stampProg.eligibleItemNames.map((n) => String(n).toLowerCase().trim()).filter(Boolean)
+    : [];
+
+  // Scope to current stamp cycle: only orders after the most recent redeemed coupon
+  let lastResetAt = null;
+  try {
+    const lastUsedCoupon = await mainPrisma.earnedCoupon.findFirst({
+      where: {
+        appUserId: customerId,
+        tenantId: tenant.id,
+        isUsed: true,
+      },
+      orderBy: { usedAt: "desc" },
+      select: { usedAt: true, updatedAt: true, createdAt: true },
+    });
+    if (lastUsedCoupon) {
+      lastResetAt = new Date(lastUsedCoupon.usedAt || lastUsedCoupon.updatedAt || lastUsedCoupon.createdAt);
+    }
+  } catch (err) {
+    console.warn("[STAMPS] Failed to check last redeemed coupon for eligible-items:", err.message);
+  }
 
   const user = await mainPrisma.appUser.findUnique({ where: { id: customerId } });
   const candidates = user ? getPhoneCandidates(user.phone) : [];
@@ -793,14 +815,17 @@ const getEligibleItemsHistory = async ({ customerId, tenantId }) => {
     OR.push({ customerPhone: { in: candidates } });
   }
 
-  // Find customer's completed orders
+  // Find customer's completed orders in the current stamp cycle
   const orders = await tenantDb.order.findMany({
     where: {
       OR,
       status: "COMPLETED",
+      ...(lastResetAt ? { createdAt: { gt: lastResetAt } } : {}),
     },
     include: {
-      items: true,
+      items: {
+        include: { menuItem: true },
+      },
     },
     orderBy: { createdAt: "desc" },
     take: 50,
@@ -808,9 +833,28 @@ const getEligibleItemsHistory = async ({ customerId, tenantId }) => {
 
   const purchasedItemIds = new Set();
   for (const o of orders) {
+    const oPm = (o.paymentMethod || "").toLowerCase();
+    const oNotes = o.notes || "";
+    if (
+      oPm === "coupon" ||
+      oPm === "free_reward" ||
+      oNotes.includes("Free Stamp Reward") ||
+      oNotes.includes("Stamp Reward Coupon") ||
+      oNotes.includes("[STAMPS_ELIGIBLE:false]")
+    ) {
+      continue;
+    }
+
     for (const it of o.items || []) {
-      if (it.menuItemId && (eligibleIds.length === 0 || eligibleIds.includes(String(it.menuItemId)))) {
-        purchasedItemIds.add(String(it.menuItemId));
+      if (Number(it.price || 0) === 0) continue;
+      const mId = String(it.menuItemId || it.itemId || "");
+      const itName = String(it.name || it.menuItem?.name || "").toLowerCase().trim();
+      const matchesId = eligibleIds.length === 0 || (mId && eligibleIds.includes(mId));
+      const matchesName =
+        eligibleNames.length > 0 && itName && eligibleNames.some((en) => itName.includes(en) || en.includes(itName));
+
+      if (mId && (eligibleIds.length === 0 || matchesId || matchesName)) {
+        purchasedItemIds.add(mId);
       }
     }
   }
