@@ -54,11 +54,28 @@ const doorstepUpload = multer({
   limits: { fileSize: 3 * 1024 * 1024 }, // 3 MB max
 });
 
-// Multer instance for support chat attachments, restricted to 3 MB
+const supportFileFilter = (_req, file, cb) => {
+  const allowed = [
+    "image/jpeg",
+    "image/jpg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+    "application/pdf",
+  ];
+  const isPdfExt = (file.originalname || "").toLowerCase().endsWith(".pdf");
+  if (allowed.includes(file.mimetype) || isPdfExt) {
+    cb(null, true);
+  } else {
+    cb(new ApiError(400, "Only JPEG, PNG, WebP, GIF images and PDF files are allowed"), false);
+  }
+};
+
+// Multer instance for support chat attachments, restricted to 10 MB
 const supportUpload = multer({
   storage,
-  fileFilter,
-  limits: { fileSize: 3 * 1024 * 1024 }, // 3 MB max
+  fileFilter: supportFileFilter,
+  limits: { fileSize: 10 * 1024 * 1024 }, // 10 MB max
 });
 
 // Multer instance for PDF document uploads, restricted to 15 MB

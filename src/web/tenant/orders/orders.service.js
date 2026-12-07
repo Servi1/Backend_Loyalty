@@ -189,9 +189,19 @@ const create = async (db, { userId, customerId, customerPhone, status, branchId,
       source = tableId ? "qr_table" : (qrCashierId ? "qr_cashier" : "mobile");
     }
   }
+  let branchAutoAccept = false;
   if (branchId) {
     const branch = await db.branch.findUnique({ where: { id: branchId } });
     if (branch) {
+      branchAutoAccept = Boolean(branch.autoAcceptOrders);
+      if (branch.autoAcceptOrders === undefined) {
+        try {
+          const [row] = await db.$queryRawUnsafe('SELECT "autoAcceptOrders" FROM "Branch" WHERE "id" = $1', branchId);
+          if (row && row.autoAcceptOrders !== undefined) {
+            branchAutoAccept = Boolean(row.autoAcceptOrders);
+          }
+        } catch (e) {}
+      }
       const isScheduledOrManual = type === "SCHEDULED" || status === "HALTED" || source === "pos" || Boolean(selectedSlot);
       if (!isScheduledOrManual) {
         const openCheck = isBranchOpenNow(branch);
@@ -560,7 +570,7 @@ const normalizePhone = (rawPhone) => {
     const createdOrder = await tx.order.create({
       data: {
         orderNumber: generateOrderNumber(),
-        status: status || "PENDING",
+        status: (!status || status === "PENDING") && branchAutoAccept ? "ACCEPTED" : (status || "PENDING"),
         userId: validUserId || null,
         customerId: finalCustomerId || null,
         customerPhone: normalizedCustomerPhone || customerPhone || null,

@@ -128,6 +128,7 @@ model Branch {
   lat       Float?
   lng       Float?
   isOpen    Boolean @default(true)
+  autoAcceptOrders Boolean @default(false)
   ordersEnabled Boolean @default(true)
   menuEnabled   Boolean @default(true)
   tablesEnabled Boolean @default(true)
@@ -247,6 +248,7 @@ model MenuItem {
   prepTime       Int?    @default(15)
   branchId       String?
   branchIds      Json?   @default("[]")
+  customOrderTypeIds Json? @default("[]")
  
   categoryId String
   category   MenuCategory @relation(fields: [categoryId], references: [id])
