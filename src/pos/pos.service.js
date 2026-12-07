@@ -621,6 +621,16 @@ const updateOrderStatus = async (db, orderId, status, tenantId, paymentMethod) =
   // Sync to super admin aggregated orders synchronously
   await syncToAggregatedOrder(db, tenantId, updated).catch(console.error);
 
+  // Send iOS Live Activity APNs update if a token is registered for this order
+  try {
+    const apnsLiveActivity = require("../services/apnsLiveActivity.service");
+    apnsLiveActivity.sendOrderUpdate(updated).catch((err) =>
+      console.warn("[POS ORDER] Live Activity push failed:", err.message)
+    );
+  } catch (laErr) {
+    console.warn("[POS ORDER] Live Activity service unavailable:", laErr.message);
+  }
+
   return updated;
 };
 

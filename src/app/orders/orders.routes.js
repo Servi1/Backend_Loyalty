@@ -21,6 +21,7 @@ router.post("/public", requireAppTenant, ctrl.placePublic);
 router.use(authenticateAppUser);
 
 router.post("/", requireAppTenant, ctrl.place);
+router.post("/validate-coupon", requireAppTenant, ctrl.validateCoupon);
 router.get("/", ctrl.myOrders);
 router.get("/:orderId", ctrl.getOne);
 router.post("/:orderId/pay", ctrl.payOrder);

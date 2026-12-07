@@ -76,6 +76,10 @@ const updateStatus = catchAsync(async (req, res) => {
     }
     io.to(`user:${order.userId}`).emit("order:status", order);
   }
+  try {
+    const apnsLiveActivity = require("../../../services/apnsLiveActivity.service");
+    apnsLiveActivity.sendOrderUpdate(order).catch(() => {});
+  } catch { /* non-critical */ }
   res.json({ success: true, data: order });
 });
 
@@ -99,6 +103,10 @@ const updateOrder = catchAsync(async (req, res) => {
       io.to(`user:${customerTargetId}`).emit("order:status", order);
     }
   }
+  try {
+    const apnsLiveActivity = require("../../../services/apnsLiveActivity.service");
+    apnsLiveActivity.sendOrderUpdate(order).catch(() => {});
+  } catch { /* non-critical */ }
   res.json({ success: true, data: order });
 });
 

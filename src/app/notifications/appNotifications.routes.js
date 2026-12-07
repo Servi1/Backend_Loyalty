@@ -1,6 +1,7 @@
 const { Router } = require("express");
 const catchAsync = require("../../utils/catchAsync");
 const mainPrisma = require("../../config/prisma");
+const apnsLiveActivity = require("../../services/apnsLiveActivity.service");
 
 const router = Router();
 
@@ -40,6 +41,31 @@ router.post(
       success: true,
       message: "Device notification token registered successfully",
       data: { registered: !!updatedUser, fcmToken: tokenToSave }
+    });
+  })
+);
+
+/**
+ * Register iOS ActivityKit Live Activity push token for an order
+ * POST /api/app/notifications/register-live-activity-token
+ */
+router.post(
+  "/register-live-activity-token",
+  catchAsync(async (req, res) => {
+    const { orderId, pushToken } = req.body;
+
+    if (!orderId || typeof orderId !== "string" || !pushToken || typeof pushToken !== "string") {
+      return res.status(400).json({
+        success: false,
+        message: "Valid orderId and pushToken are required",
+      });
+    }
+
+    apnsLiveActivity.registerToken(orderId, pushToken, req.user?.id || null);
+
+    res.json({
+      success: true,
+      message: "Live Activity push token registered successfully",
     });
   })
 );

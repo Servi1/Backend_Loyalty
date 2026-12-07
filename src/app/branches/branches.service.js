@@ -490,7 +490,6 @@ const getStaffSlots = async (db, staffId, dateStr, durationStr, includePast = fa
 
   const slots = [];
   const seenTimes = new Set();
-  const SLOT_STEP = 5; // allow 5-minute granular intervals so buffer-adjusted slots (e.g. 09:35) are available
 
   for (const sch of schedules) {
     const shiftStart = parseTime(sch.startTime);
@@ -502,28 +501,39 @@ const getStaffSlots = async (db, staffId, dateStr, durationStr, includePast = fa
     let curr = shiftStart;
     while (curr + duration <= shiftEnd) {
       const slotTime = formatTime(curr);
+      const slotStartMin = curr;
+      const slotEndMin = curr + duration;
+
+      const isPast = isToday && slotStartMin <= currentMinutes;
+
+      // Check if candidate slot interval [slotStartMin, slotEndMin] overlaps with break time
+      const hasBreakConflict = hasBreak && breakEnd > breakStart && (slotStartMin < breakEnd && slotEndMin > breakStart);
+
+      // Find any busy booking (+buffer) overlapping [slotStartMin, slotEndMin]
+      const overlappingBusy = busyIntervals.filter(
+        b => slotStartMin < b.end && slotEndMin > b.start
+      );
+      const hasConflict = hasBreakConflict || overlappingBusy.length > 0;
+
       if (!seenTimes.has(slotTime)) {
         seenTimes.add(slotTime);
-        const slotStartMin = curr;
-        const slotEndMin = curr + duration;
-
-        const isPast = isToday && slotStartMin <= currentMinutes;
-
-        // Check if candidate slot interval [slotStartMin, slotEndMin] overlaps with break time
-        const hasBreakConflict = hasBreak && breakEnd > breakStart && (slotStartMin < breakEnd && slotEndMin > breakStart);
-
-        // Check if candidate slot interval [slotStartMin, slotEndMin] overlaps with any busy booking (+buffer)
-        const hasConflict = hasBreakConflict || busyIntervals.some(
-          b => slotStartMin < b.end && slotEndMin > b.start
-        );
-
         slots.push({
           time: slotTime,
           isPast,
           available: (includePast ? true : !isPast) && !hasConflict
         });
       }
-      curr += SLOT_STEP;
+
+      if (hasConflict) {
+        // Advance past the blocking break/booking so buffer-adjusted slots (e.g. 09:35) remain bookable
+        const blockingEnd = Math.max(
+          hasBreakConflict ? breakEnd : 0,
+          ...overlappingBusy.map(b => b.end)
+        );
+        curr = blockingEnd > curr ? blockingEnd : curr + duration;
+      } else {
+        curr += duration;
+      }
     }
   }
 

@@ -181,6 +181,172 @@ const isBranchOpenNow = (branch) => {
   return { isOpen: true };
 };
 
+/**
+ * Validates a tenant Coupon (db.coupon) against all eligibility rules and computes its discount amount.
+ */
+const validateAndComputeTenantCoupon = async ({
+  db,
+  tenantCoupon,
+  cleanCode,
+  branchId,
+  subtotal,
+  orderItems = [],
+  menuItems = [],
+  currentChannel = "servi_app",
+  userId = null,
+  tenantId = null,
+}) => {
+  const now = new Date();
+  if (tenantCoupon.startDate && new Date(tenantCoupon.startDate) > now) {
+    throw new ApiError(400, `Coupon code ${cleanCode} is not active yet.`);
+  }
+  if (tenantCoupon.endDate && new Date(tenantCoupon.endDate) < now) {
+    throw new ApiError(400, `Coupon code ${cleanCode} has expired.`);
+  }
+  if (tenantCoupon.quantity > 0 && tenantCoupon.usedCount >= tenantCoupon.quantity) {
+    throw new ApiError(400, `Coupon code ${cleanCode} usage limit reached.`);
+  }
+  if (tenantCoupon.maxCustomerCount && tenantCoupon.maxCustomerCount > 0 && (tenantCoupon.customerCount || 0) >= tenantCoupon.maxCustomerCount) {
+    throw new ApiError(400, `Coupon code ${cleanCode} customer limit reached.`);
+  }
+  if (Array.isArray(tenantCoupon.locations) && tenantCoupon.locations.length > 0 && branchId) {
+    if (!tenantCoupon.locations.map(String).includes(String(branchId))) {
+      throw new ApiError(400, `Coupon code ${cleanCode} is not valid for this branch.`);
+    }
+  }
+  if (Array.isArray(tenantCoupon.applicableFeatures) && tenantCoupon.applicableFeatures.length > 0) {
+    if (!tenantCoupon.applicableFeatures.includes(currentChannel)) {
+      throw new ApiError(400, `Coupon code ${cleanCode} is not applicable for this ordering channel.`);
+    }
+  }
+  if (Array.isArray(tenantCoupon.specificCustomers) && tenantCoupon.specificCustomers.length > 0) {
+    const appUser = userId
+      ? await mainPrisma.appUser.findUnique({ where: { id: userId }, select: { phone: true } })
+      : null;
+    const norm = (p) => String(p || "").replace(/\D/g, "").slice(-9);
+    const userPhoneNorm = norm(appUser?.phone);
+    const allowed = tenantCoupon.specificCustomers.some((p) => {
+      const targetNorm = norm(p);
+      return targetNorm && userPhoneNorm && targetNorm === userPhoneNorm;
+    });
+    if (!allowed) {
+      throw new ApiError(400, `Coupon code ${cleanCode} is not eligible for your account.`);
+    }
+  }
+  if (tenantCoupon.targetTier && tenantCoupon.targetTier !== "all") {
+    const wallet = userId && tenantId
+      ? await mainPrisma.wallet.findFirst({ where: { appUserId: userId, tenantId }, select: { tier: true } })
+      : null;
+    if (!wallet || String(wallet.tier || "").toLowerCase() !== String(tenantCoupon.targetTier).toLowerCase()) {
+      throw new ApiError(400, `Coupon code ${cleanCode} requires ${tenantCoupon.targetTier} tier.`);
+    }
+  }
+  if (tenantCoupon.minOrderAmount && Number(tenantCoupon.minOrderAmount) > 0 && subtotal < Number(tenantCoupon.minOrderAmount)) {
+    throw new ApiError(400, `Minimum order amount of ${Number(tenantCoupon.minOrderAmount).toFixed(2)} SAR required for ${cleanCode}.`);
+  }
+
+  let discountAmount = 0;
+  if (tenantCoupon.type === "orders") {
+    if (tenantCoupon.discountType === "percentage") {
+      discountAmount = (subtotal * Number(tenantCoupon.discountValue || 0)) / 100;
+      if (tenantCoupon.priceCap && Number(tenantCoupon.priceCap) > 0) {
+        discountAmount = Math.min(discountAmount, Number(tenantCoupon.priceCap));
+      }
+    } else {
+      discountAmount = Number(tenantCoupon.discountValue || 0);
+    }
+  } else if (tenantCoupon.type === "items" && Array.isArray(tenantCoupon.itemsList)) {
+    for (const rule of tenantCoupon.itemsList) {
+      const targetId = String(rule.itemId || "");
+      const maxFreeQty = Number(rule.quantity || 1);
+      if (!targetId || maxFreeQty <= 0) continue;
+      let remaining = maxFreeQty;
+      for (const oi of orderItems) {
+        if (String(oi.menuItemId) === targetId && remaining > 0) {
+          const qtyToDiscount = Math.min(Number(oi.quantity || 1), remaining);
+          const unitPrice = Number(oi.price ?? menuItems.find((m) => String(m.id) === targetId)?.price ?? 0);
+          discountAmount += unitPrice * qtyToDiscount;
+          remaining -= qtyToDiscount;
+        }
+      }
+    }
+  }
+
+  discountAmount = Math.min(subtotal, Math.max(0, Number(discountAmount.toFixed(2))));
+  return { coupon: tenantCoupon, discountAmount };
+};
+
+const validateOrderCoupon = async (db, userId, body = {}, tenantId = null) => {
+  const { code, branchId, items = [], tableId, qrCashierId } = body;
+  if (!code || !String(code).trim()) {
+    throw new ApiError(400, "Coupon code is required.");
+  }
+  const cleanCode = String(code).trim().toUpperCase();
+  const tenantCoupon = await db.coupon.findFirst({
+    where: { code: cleanCode, isActive: true },
+  });
+  if (!tenantCoupon) {
+    throw new ApiError(400, "Invalid or inactive promo code.");
+  }
+
+  const menuItemIds = Array.isArray(items)
+    ? items.map((i) => i.menuItemId || i.itemId || i.id).filter(Boolean)
+    : [];
+  const menuItems = menuItemIds.length > 0
+    ? await db.menuItem.findMany({ where: { id: { in: menuItemIds } } })
+    : [];
+
+  let subtotal = 0;
+  const normalizedItems = (Array.isArray(items) ? items : []).map((it) => {
+    const targetId = it.menuItemId || it.itemId || it.id;
+    const mi = menuItems.find((m) => m.id === targetId);
+    let modPrice = 0;
+    if (Array.isArray(it.selectedModifiers)) {
+      it.selectedModifiers.forEach((mod) => {
+        if (Array.isArray(mod.options)) {
+          mod.options.forEach((opt) => {
+            modPrice += Number(opt.priceModifier || 0);
+          });
+        }
+      });
+    }
+    const unitPrice = Number(mi?.price ?? it.price ?? 0) + modPrice;
+    const qty = Number(it.quantity ?? it.qty ?? 1);
+    subtotal += unitPrice * qty;
+    return { menuItemId: targetId, quantity: qty, price: unitPrice };
+  });
+
+  if (normalizedItems.length === 0 && body.subtotal !== undefined) {
+    subtotal = Number(body.subtotal || 0);
+  }
+
+  const currentChannel = tableId ? "qr_table" : qrCashierId ? "qr_cashier" : "servi_app";
+  const { discountAmount } = await validateAndComputeTenantCoupon({
+    db,
+    tenantCoupon,
+    cleanCode,
+    branchId,
+    subtotal,
+    orderItems: normalizedItems,
+    menuItems,
+    currentChannel,
+    userId,
+    tenantId,
+  });
+
+  return {
+    code: tenantCoupon.code,
+    title: tenantCoupon.title,
+    titleAr: tenantCoupon.titleAr || null,
+    type: tenantCoupon.type,
+    discountType: tenantCoupon.discountType || null,
+    discountValue: tenantCoupon.discountValue ?? null,
+    priceCap: tenantCoupon.priceCap ?? null,
+    minOrderAmount: tenantCoupon.minOrderAmount ?? 0,
+    discountAmount,
+  };
+};
+
 // ─── placeOrder ───────────────────────────────────────────────────────────────
 
 const placeOrder = async (db, userId, body, tenantId, tenant) => {
@@ -231,27 +397,34 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
           });
 
           if (tenantCoupon) {
-            if (tenantCoupon.endDate && new Date(tenantCoupon.endDate) < new Date()) {
-              throw new ApiError(400, `Coupon code ${cleanCode} has expired.`);
-            }
-            if (tenantCoupon.quantity > 0 && tenantCoupon.usedCount >= tenantCoupon.quantity) {
-              throw new ApiError(400, `Coupon code ${cleanCode} usage limit reached.`);
-            }
-            if (Array.isArray(tenantCoupon.applicableFeatures) && tenantCoupon.applicableFeatures.length > 0) {
-              const currentChannel = tableId ? "qr_table" : (qrCashierId ? "qr_cashier" : (body.posUnit ? "pos" : "servi_app"));
-              if (!tenantCoupon.applicableFeatures.includes(currentChannel)) {
-                throw new ApiError(400, `Coupon code ${cleanCode} is not applicable for this ordering channel.`);
+            const currentChannel = tableId ? "qr_table" : (qrCashierId ? "qr_cashier" : (body.posUnit ? "pos" : "servi_app"));
+            await validateAndComputeTenantCoupon({
+              db,
+              tenantCoupon,
+              cleanCode,
+              branchId,
+              subtotal: 0, // minOrderAmount & discountAmount are re-checked after orderItems are resolved
+              currentChannel,
+              userId,
+              tenantId,
+            }).catch((err) => {
+              // Ignore minOrderAmount here before subtotal is computed; re-validated below
+              if (!err.message?.includes("Minimum order amount")) {
+                throw err;
               }
-            }
+            });
             validatedCoupon = { ...tenantCoupon, isTenantCoupon: true };
-            if (tenantCoupon.type === "items" || paymentMethod === "free_reward") {
+            if (paymentMethod === "free_reward") {
               isFreeRewardOrder = true;
             }
           } else if (paymentMethod === "free_reward") {
             console.warn(`[APP ORDER] Reward coupon code ${cleanCode} not found in DB registry. Accepting free reward order.`);
             isFreeRewardOrder = true;
+          } else {
+            throw new ApiError(400, `Coupon code ${cleanCode} is invalid or inactive.`);
           }
         } catch (err) {
+          if (err instanceof ApiError) throw err;
           if (paymentMethod === "free_reward") {
             isFreeRewardOrder = true;
           }
@@ -573,6 +746,28 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
       appliedDiscountNote = `Manual POS Discount: -${appliedDiscountAmount.toFixed(2)} SAR`;
     } else {
       console.warn(`[APP ORDER] Rejected manual discount: unverified posUnit '${body.posUnit}'`);
+    }
+  }
+
+  if (validatedCoupon?.isTenantCoupon && !isFreeRewardOrder) {
+    const currentChannel = tableId ? "qr_table" : (qrCashierId ? "qr_cashier" : (body.posUnit ? "pos" : "servi_app"));
+    const { discountAmount: couponDiscount } = await validateAndComputeTenantCoupon({
+      db,
+      tenantCoupon: validatedCoupon,
+      cleanCode: validatedCoupon.code,
+      branchId,
+      subtotal,
+      orderItems,
+      menuItems,
+      currentChannel,
+      userId,
+      tenantId,
+    });
+    if (couponDiscount > 0) {
+      appliedDiscountAmount = Math.min(subtotal, appliedDiscountAmount + couponDiscount);
+      appliedDiscountNote = appliedDiscountNote
+        ? `${appliedDiscountNote} | Coupon ${validatedCoupon.code} (-${couponDiscount.toFixed(2)} SAR)`
+        : `Coupon ${validatedCoupon.code} (-${couponDiscount.toFixed(2)} SAR)`;
     }
   }
 
@@ -1895,4 +2090,4 @@ const submitReview = async (db, orderId, userId, reviewData = {}) => {
   return updatedTenantOrder || updatedMainOrder;
 };
 
-module.exports = { placeOrder, getMyOrders, getOrder, payHaltedOrder, notifyArrived, submitReview };
+module.exports = { placeOrder, validateOrderCoupon, getMyOrders, getOrder, payHaltedOrder, notifyArrived, submitReview };

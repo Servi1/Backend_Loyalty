@@ -251,4 +251,14 @@ const submitReview = catchAsync(async (req, res) => {
   res.json({ success: true, data: order });
 });
 
-module.exports = { place, placePublic, myOrders, getOne, payOrder, notifyArrived, submitReview };
+const validateCoupon = catchAsync(async (req, res) => {
+  const data = await ordersService.validateOrderCoupon(
+    req.tenantDb,
+    req.user.id,
+    req.body,
+    req.tenantId
+  );
+  res.json({ success: true, data });
+});
+
+module.exports = { place, placePublic, validateCoupon, myOrders, getOne, payOrder, notifyArrived, submitReview };
