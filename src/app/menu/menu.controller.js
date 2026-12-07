@@ -11,7 +11,8 @@ const { getAppImageURL } = require("../../config");
 
 const getMenu = catchAsync(async (req, res) => {
   const branchId = req.query.branchId || req.query.branch || null;
-  const menu = await menuService.getMenu(req.tenantDb, branchId);
+  const customOrderTypeId = req.query.customOrderTypeId || req.query.orderTypeId || null;
+  const menu = await menuService.getMenu(req.tenantDb, branchId, customOrderTypeId);
   const resolvedMenu = menu.map(category => ({
     ...category,
     items: category.items ? category.items.map(item => ({

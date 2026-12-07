@@ -434,8 +434,36 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
   }
 
   // Validate branch exists and is open according to operating hours
-  const branch = await db.branch.findUnique({ where: { id: branchId } });
+  const branch = await db.branch.findUnique({
+    where: { id: branchId },
+    include: { customOrderTypes: true },
+  });
   if (!branch) throw new ApiError(404, "Branch not found");
+
+  let branchAutoAccept = Boolean(branch.autoAcceptOrders);
+  if (branch.autoAcceptOrders === undefined) {
+    try {
+      const [row] = await db.$queryRawUnsafe('SELECT "autoAcceptOrders" FROM "Branch" WHERE "id" = $1', branchId);
+      if (row && row.autoAcceptOrders !== undefined) {
+        branchAutoAccept = Boolean(row.autoAcceptOrders);
+      }
+    } catch (e) {}
+  }
+
+  // Validate customOrderTypeId against brand-level and branch-level enabled order types
+  if (customOrderTypeId) {
+    const orderType = await db.customOrderType.findUnique({ where: { id: customOrderTypeId } });
+    if (!orderType) {
+      throw new ApiError(404, "Selected order type not found.");
+    }
+    if (!orderType.isActive) {
+      throw new ApiError(400, `Order type "${orderType.name}" is currently disabled for this brand.`);
+    }
+    const branchEnabled = (branch.customOrderTypes || []).some((ot) => ot.id === customOrderTypeId);
+    if (!branchEnabled) {
+      throw new ApiError(400, `Order type "${orderType.name}" is not enabled for this branch.`);
+    }
+  }
   
   const openCheck = isBranchOpenNow(branch);
   if (!openCheck.isOpen) {
@@ -451,6 +479,26 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
   const isDineIn = (type && type.toUpperCase() === "DINE_IN") || !!tableId;
   const isQrCashier = !isDineIn && !!qrCashierId;
   const isNativeApp = !isDineIn && !isQrCashier && !body.posUnit;
+
+  // Resolve effective order type ID (explicit customOrderTypeId, or Dine-In custom order type for table/DINE_IN orders)
+  let effectiveOrderTypeId = customOrderTypeId || null;
+  if (isDineIn && !effectiveOrderTypeId) {
+    const allOrderTypes = await db.customOrderType.findMany();
+    const dineInOrderType = allOrderTypes.find((ot) => {
+      const n = (ot.name || "").toLowerCase();
+      return n.includes("dine") || n.includes("table");
+    });
+    if (dineInOrderType) {
+      if (!dineInOrderType.isActive) {
+        throw new ApiError(400, `Order type "${dineInOrderType.name}" is currently disabled for this brand.`);
+      }
+      const branchDineInEnabled = (branch.customOrderTypes || []).some((ot) => ot.id === dineInOrderType.id);
+      if (!branchDineInEnabled) {
+        throw new ApiError(400, `Order type "${dineInOrderType.name}" is not enabled for this branch.`);
+      }
+      effectiveOrderTypeId = dineInOrderType.id;
+    }
+  }
 
   // Verify tenant subscription active feature flags
   if (tenant) {
@@ -617,7 +665,18 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
     throw new ApiError(400, "One or more menu items are unavailable or not found");
   }
 
-  // Verify menu items are available at the ordering branch
+  // Verify menu items are available at the ordering branch and for the selected order type
+  let itemOrderTypeMap = null;
+  if (effectiveOrderTypeId && menuItems.some((m) => m.customOrderTypeIds === undefined)) {
+    try {
+      const rows = await db.$queryRawUnsafe(
+        'SELECT "id", "customOrderTypeIds" FROM "MenuItem" WHERE "id" = ANY($1::text[])',
+        menuItems.map((m) => m.id)
+      );
+      itemOrderTypeMap = new Map(rows.map((r) => [r.id, r.customOrderTypeIds]));
+    } catch (e) {}
+  }
+
   for (const item of menuItems) {
     let bIds = [];
     if (Array.isArray(item.branchIds)) {
@@ -633,6 +692,25 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
     }
     if (item.branchId && item.branchId !== branchId) {
       throw new ApiError(400, `Item "${item.name}" is not available at this branch.`);
+    }
+
+    if (effectiveOrderTypeId) {
+      const rawOtIds =
+        item.customOrderTypeIds !== undefined
+          ? item.customOrderTypeIds
+          : itemOrderTypeMap?.get(item.id);
+      let otIds = [];
+      if (Array.isArray(rawOtIds)) {
+        otIds = rawOtIds;
+      } else if (typeof rawOtIds === "string") {
+        try {
+          const parsed = JSON.parse(rawOtIds);
+          if (Array.isArray(parsed)) otIds = parsed;
+        } catch (e) {}
+      }
+      if (otIds.length > 0 && !otIds.includes(effectiveOrderTypeId)) {
+        throw new ApiError(400, `Item "${item.name}" is not available for this order type.`);
+      }
     }
   }
 
@@ -1200,6 +1278,7 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
     const createdOrder = await tx.order.create({
       data: {
         orderNumber,
+        status: branchAutoAccept ? "ACCEPTED" : "PENDING",
         customerId: finalCustomerId,
         customerPhone: customerPhone ? normalisePhone(customerPhone) : null,
         branchId,

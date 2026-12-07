@@ -50,20 +50,22 @@ const getAll = async (options = {}) => {
     console.warn("Could not load disabledCategories setting:", err.message);
   }
 
-  let rawWithAr = [];
+  let rawExtra = [];
   try {
-    rawWithAr = await mainPrisma.$queryRawUnsafe('SELECT id, "nameAr" FROM "TenantCategory"');
+    rawExtra = await mainPrisma.$queryRawUnsafe('SELECT id, "nameAr", "imageUrl" FROM "TenantCategory"');
   } catch (e) {}
-  const arMap = new Map(rawWithAr.map(r => [r.id, r.nameAr]));
+  const extraMap = new Map(rawExtra.map(r => [r.id, r]));
 
   const disabledSet = new Set(disabledList.map(x => x.toLowerCase().trim()));
 
   const enriched = categories.map(c => {
     const isInactive = disabledSet.has((c.name || "").toLowerCase().trim());
+    const extra = extraMap.get(c.id);
     return {
       id: c.id,
       name: c.name,
-      nameAr: arMap.get(c.id) || c.nameAr || null,
+      nameAr: extra?.nameAr || c.nameAr || null,
+      imageUrl: extra?.imageUrl || c.imageUrl || null,
       isActive: !isInactive,
       createdAt: c.createdAt,
       updatedAt: c.updatedAt
@@ -102,6 +104,19 @@ const create = async (data) => {
       created.nameAr = cleanAr || null;
     } catch (e) {
       console.warn("Could not save nameAr for category:", e.message);
+    }
+  }
+  if (data.imageUrl !== undefined) {
+    const cleanImg = data.imageUrl ? String(data.imageUrl).trim() : null;
+    try {
+      await mainPrisma.$executeRawUnsafe(
+        'UPDATE "TenantCategory" SET "imageUrl" = $1 WHERE id = $2',
+        cleanImg || null,
+        created.id
+      );
+      created.imageUrl = cleanImg || null;
+    } catch (e) {
+      console.warn("Could not save imageUrl for category:", e.message);
     }
   }
   return created;
@@ -208,6 +223,31 @@ const update = async (id, data) => {
     } catch (e) {
       console.warn("Could not update nameAr for category:", e.message);
     }
+  }
+
+  if (data.imageUrl !== undefined) {
+    const cleanImg = data.imageUrl ? String(data.imageUrl).trim() : null;
+    try {
+      await mainPrisma.$executeRawUnsafe(
+        'UPDATE "TenantCategory" SET "imageUrl" = $1 WHERE id = $2',
+        cleanImg || null,
+        id
+      );
+      updated.imageUrl = cleanImg || null;
+    } catch (e) {
+      console.warn("Could not update imageUrl for category:", e.message);
+    }
+  } else {
+    try {
+      const [row] = await mainPrisma.$queryRawUnsafe(
+        'SELECT "nameAr", "imageUrl" FROM "TenantCategory" WHERE id = $1',
+        id
+      );
+      if (row) {
+        if (updated.nameAr === undefined) updated.nameAr = row.nameAr || null;
+        updated.imageUrl = row.imageUrl || null;
+      }
+    } catch (e) {}
   }
 
   // Return category enriched with isActive
