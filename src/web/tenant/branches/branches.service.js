@@ -10,14 +10,21 @@ const getAll = async (db) => {
     }
   });
   try {
-    const extraRows = await db.$queryRawUnsafe('SELECT "id", "prepExtraTime" FROM "Branch"');
-    const extraMap = new Map(extraRows.map(r => [r.id, r.prepExtraTime]));
+    const extraRows = await db.$queryRawUnsafe('SELECT "id", "prepExtraTime", "autoAcceptOrders" FROM "Branch"');
+    const extraMap = new Map(extraRows.map(r => [r.id, r]));
     branches.forEach(b => {
-      b.prepExtraTime = Number(extraMap.get(b.id)) || 0;
+      const row = extraMap.get(b.id);
+      b.prepExtraTime = Number(row?.prepExtraTime) || 0;
+      if (row && row.autoAcceptOrders !== undefined) {
+        b.autoAcceptOrders = Boolean(row.autoAcceptOrders);
+      } else {
+        b.autoAcceptOrders = Boolean(b.autoAcceptOrders);
+      }
     });
   } catch (e) {
     branches.forEach(b => {
       b.prepExtraTime = Number(b.prepExtraTime) || 0;
+      b.autoAcceptOrders = Boolean(b.autoAcceptOrders);
     });
   }
   return branches;
@@ -39,14 +46,20 @@ const getById = async (db, id) => {
   });
   if (!branch) throw new ApiError(404, "Branch not found");
   try {
-    const [extraRow] = await db.$queryRawUnsafe('SELECT "prepExtraTime" FROM "Branch" WHERE "id" = $1', id);
+    const [extraRow] = await db.$queryRawUnsafe('SELECT "prepExtraTime", "autoAcceptOrders" FROM "Branch" WHERE "id" = $1', id);
     if (extraRow && extraRow.prepExtraTime !== undefined) {
       branch.prepExtraTime = Number(extraRow.prepExtraTime) || 0;
     } else {
       branch.prepExtraTime = Number(branch.prepExtraTime) || 0;
     }
+    if (extraRow && extraRow.autoAcceptOrders !== undefined) {
+      branch.autoAcceptOrders = Boolean(extraRow.autoAcceptOrders);
+    } else {
+      branch.autoAcceptOrders = Boolean(branch.autoAcceptOrders);
+    }
   } catch (e) {
     branch.prepExtraTime = Number(branch.prepExtraTime) || 0;
+    branch.autoAcceptOrders = Boolean(branch.autoAcceptOrders);
   }
   return branch;
 };
@@ -126,11 +139,11 @@ const create = async (db, data) => {
 
 const update = async (db, id, data) => {
   const current = await getById(db, id);
-  const { customPaymentTypeIds, customOrderTypeIds, prepExtraTime, ...rest } = data;
+  const { customPaymentTypeIds, customOrderTypeIds, prepExtraTime, autoAcceptOrders, locationGroupId, ...rest } = data;
   const updatedData = { ...rest };
 
   if (data.name !== undefined) {
-    if (!updatedData.locationGroupId || updatedData.locationGroupId === "none") {
+    if (!locationGroupId || locationGroupId === "none") {
       throw new ApiError(400, "Location Group is required");
     }
   }
@@ -160,6 +173,12 @@ const update = async (db, id, data) => {
   checkToggle("appServiEnabled", "appServiSubscribedAt");
 
   const relations = {};
+  if (locationGroupId !== undefined) {
+    relations.locationGroup =
+      locationGroupId && locationGroupId !== "none"
+        ? { connect: { id: locationGroupId } }
+        : { disconnect: true };
+  }
   if (customPaymentTypeIds !== undefined) {
     relations.customPaymentTypes = {
       set: Array.isArray(customPaymentTypeIds) ? customPaymentTypeIds.map(id => ({ id })) : []
@@ -192,6 +211,14 @@ const update = async (db, id, data) => {
     updated.prepExtraTime = extraVal;
   } else {
     updated.prepExtraTime = current.prepExtraTime || 0;
+  }
+
+  if (autoAcceptOrders !== undefined) {
+    const autoAcceptVal = Boolean(autoAcceptOrders);
+    await db.$executeRawUnsafe('UPDATE "Branch" SET "autoAcceptOrders" = $1 WHERE "id" = $2', autoAcceptVal, id).catch(() => null);
+    updated.autoAcceptOrders = autoAcceptVal;
+  } else {
+    updated.autoAcceptOrders = Boolean(current.autoAcceptOrders);
   }
 
   return updated;

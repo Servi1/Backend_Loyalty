@@ -28,9 +28,40 @@ const isItemAvailableAtBranch = (item, bId) => {
   return true;
 };
 
+const isItemAvailableForOrderType = (item, customOrderTypeId) => {
+  if (!customOrderTypeId) return true;
+  let otIds = [];
+  if (Array.isArray(item.customOrderTypeIds)) {
+    otIds = item.customOrderTypeIds;
+  } else if (typeof item.customOrderTypeIds === "string") {
+    try {
+      const parsed = JSON.parse(item.customOrderTypeIds);
+      if (Array.isArray(parsed)) otIds = parsed;
+    } catch (e) {}
+  }
+  if (otIds.length > 0) {
+    return otIds.includes(customOrderTypeId);
+  }
+  return true;
+};
+
 // ─── getMenu ──────────────────────────────────────────────────────────────────
 
-const getMenu = async (db, branchId = null) => {
+const getMenu = async (db, branchId = null, customOrderTypeId = null) => {
+  let branchOrderTypeAllowed = true;
+  if (branchId && customOrderTypeId) {
+    const branch = await db.branch.findUnique({
+      where: { id: branchId },
+      include: { customOrderTypes: true },
+    });
+    if (branch) {
+      const matched = (branch.customOrderTypes || []).find((ot) => ot.id === customOrderTypeId);
+      if (!matched || !matched.isActive) {
+        branchOrderTypeAllowed = false;
+      }
+    }
+  }
+
   const categories = await db.menuCategory.findMany({
     orderBy: { order: "asc" },
     select: {
@@ -61,6 +92,7 @@ const getMenu = async (db, branchId = null) => {
           prepTime: true,
           branchId: true,
           branchIds: true,
+          customOrderTypeIds: true,
           specialists: {
             include: {
               schedules: true
@@ -72,13 +104,15 @@ const getMenu = async (db, branchId = null) => {
   });
   return categories.map((cat) => ({
     ...cat,
-    items: (cat.items || [])
-      .filter((item) => isItemAvailableAtBranch(item, branchId))
-      .map((item) => ({
-        ...item,
-        nameAr: item.nameAr || null,
-        descriptionAr: item.descriptionAr || null,
-      })),
+    items: branchOrderTypeAllowed
+      ? (cat.items || [])
+          .filter((item) => isItemAvailableAtBranch(item, branchId) && isItemAvailableForOrderType(item, customOrderTypeId))
+          .map((item) => ({
+            ...item,
+            nameAr: item.nameAr || null,
+            descriptionAr: item.descriptionAr || null,
+          }))
+      : [],
   }));
 };
 
