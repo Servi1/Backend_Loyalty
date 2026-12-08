@@ -10,21 +10,23 @@ const getAll = async (db) => {
     }
   });
   try {
-    const extraRows = await db.$queryRawUnsafe('SELECT "id", "prepExtraTime", "autoAcceptOrders" FROM "Branch"');
+    const extraRows = await db.$queryRawUnsafe('SELECT "id", "prepExtraTime", "autoAcceptOrders", "autoAcceptAppOrders", "autoAcceptQrTable", "autoAcceptQrCashier" FROM "Branch"');
     const extraMap = new Map(extraRows.map(r => [r.id, r]));
     branches.forEach(b => {
       const row = extraMap.get(b.id);
       b.prepExtraTime = Number(row?.prepExtraTime) || 0;
-      if (row && row.autoAcceptOrders !== undefined) {
-        b.autoAcceptOrders = Boolean(row.autoAcceptOrders);
-      } else {
-        b.autoAcceptOrders = Boolean(b.autoAcceptOrders);
-      }
+      b.autoAcceptOrders = Boolean(row?.autoAcceptOrders ?? b.autoAcceptOrders);
+      b.autoAcceptAppOrders = Boolean(row?.autoAcceptAppOrders ?? b.autoAcceptAppOrders);
+      b.autoAcceptQrTable = Boolean(row?.autoAcceptQrTable ?? b.autoAcceptQrTable);
+      b.autoAcceptQrCashier = Boolean(row?.autoAcceptQrCashier ?? b.autoAcceptQrCashier);
     });
   } catch (e) {
     branches.forEach(b => {
       b.prepExtraTime = Number(b.prepExtraTime) || 0;
       b.autoAcceptOrders = Boolean(b.autoAcceptOrders);
+      b.autoAcceptAppOrders = Boolean(b.autoAcceptAppOrders);
+      b.autoAcceptQrTable = Boolean(b.autoAcceptQrTable);
+      b.autoAcceptQrCashier = Boolean(b.autoAcceptQrCashier);
     });
   }
   return branches;
@@ -46,20 +48,22 @@ const getById = async (db, id) => {
   });
   if (!branch) throw new ApiError(404, "Branch not found");
   try {
-    const [extraRow] = await db.$queryRawUnsafe('SELECT "prepExtraTime", "autoAcceptOrders" FROM "Branch" WHERE "id" = $1', id);
+    const [extraRow] = await db.$queryRawUnsafe('SELECT "prepExtraTime", "autoAcceptOrders", "autoAcceptAppOrders", "autoAcceptQrTable", "autoAcceptQrCashier" FROM "Branch" WHERE "id" = $1', id);
     if (extraRow && extraRow.prepExtraTime !== undefined) {
       branch.prepExtraTime = Number(extraRow.prepExtraTime) || 0;
     } else {
       branch.prepExtraTime = Number(branch.prepExtraTime) || 0;
     }
-    if (extraRow && extraRow.autoAcceptOrders !== undefined) {
-      branch.autoAcceptOrders = Boolean(extraRow.autoAcceptOrders);
-    } else {
-      branch.autoAcceptOrders = Boolean(branch.autoAcceptOrders);
-    }
+    branch.autoAcceptOrders = Boolean(extraRow?.autoAcceptOrders ?? branch.autoAcceptOrders);
+    branch.autoAcceptAppOrders = Boolean(extraRow?.autoAcceptAppOrders ?? branch.autoAcceptAppOrders);
+    branch.autoAcceptQrTable = Boolean(extraRow?.autoAcceptQrTable ?? branch.autoAcceptQrTable);
+    branch.autoAcceptQrCashier = Boolean(extraRow?.autoAcceptQrCashier ?? branch.autoAcceptQrCashier);
   } catch (e) {
     branch.prepExtraTime = Number(branch.prepExtraTime) || 0;
     branch.autoAcceptOrders = Boolean(branch.autoAcceptOrders);
+    branch.autoAcceptAppOrders = Boolean(branch.autoAcceptAppOrders);
+    branch.autoAcceptQrTable = Boolean(branch.autoAcceptQrTable);
+    branch.autoAcceptQrCashier = Boolean(branch.autoAcceptQrCashier);
   }
   return branch;
 };
@@ -139,7 +143,17 @@ const create = async (db, data) => {
 
 const update = async (db, id, data) => {
   const current = await getById(db, id);
-  const { customPaymentTypeIds, customOrderTypeIds, prepExtraTime, autoAcceptOrders, locationGroupId, ...rest } = data;
+  const {
+    customPaymentTypeIds,
+    customOrderTypeIds,
+    prepExtraTime,
+    autoAcceptOrders,
+    autoAcceptAppOrders,
+    autoAcceptQrTable,
+    autoAcceptQrCashier,
+    locationGroupId,
+    ...rest
+  } = data;
   const updatedData = { ...rest };
 
   if (data.name !== undefined) {
@@ -220,6 +234,20 @@ const update = async (db, id, data) => {
   } else {
     updated.autoAcceptOrders = Boolean(current.autoAcceptOrders);
   }
+
+  const updateBoolField = async (fieldName, val) => {
+    if (val !== undefined) {
+      const boolVal = Boolean(val);
+      await db.$executeRawUnsafe(`UPDATE "Branch" SET "${fieldName}" = $1 WHERE "id" = $2`, boolVal, id).catch(() => null);
+      updated[fieldName] = boolVal;
+    } else {
+      updated[fieldName] = Boolean(current[fieldName]);
+    }
+  };
+
+  await updateBoolField("autoAcceptAppOrders", autoAcceptAppOrders);
+  await updateBoolField("autoAcceptQrTable", autoAcceptQrTable);
+  await updateBoolField("autoAcceptQrCashier", autoAcceptQrCashier);
 
   return updated;
 };
