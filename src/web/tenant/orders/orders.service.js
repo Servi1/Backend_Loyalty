@@ -189,16 +189,29 @@ const create = async (db, { userId, customerId, customerPhone, status, branchId,
       source = tableId ? "qr_table" : (qrCashierId ? "qr_cashier" : "mobile");
     }
   }
-  let branchAutoAccept = false;
+  let branchAutoAcceptApp = false;
+  let branchAutoAcceptQrTable = false;
+  let branchAutoAcceptQrCashier = false;
   if (branchId) {
     const branch = await db.branch.findUnique({ where: { id: branchId } });
     if (branch) {
-      branchAutoAccept = Boolean(branch.autoAcceptOrders);
-      if (branch.autoAcceptOrders === undefined) {
+      branchAutoAcceptApp = Boolean(branch.autoAcceptAppOrders);
+      branchAutoAcceptQrTable = Boolean(branch.autoAcceptQrTable);
+      branchAutoAcceptQrCashier = Boolean(branch.autoAcceptQrCashier);
+      if (
+        branch.autoAcceptAppOrders === undefined ||
+        branch.autoAcceptQrTable === undefined ||
+        branch.autoAcceptQrCashier === undefined
+      ) {
         try {
-          const [row] = await db.$queryRawUnsafe('SELECT "autoAcceptOrders" FROM "Branch" WHERE "id" = $1', branchId);
-          if (row && row.autoAcceptOrders !== undefined) {
-            branchAutoAccept = Boolean(row.autoAcceptOrders);
+          const [row] = await db.$queryRawUnsafe(
+            'SELECT "autoAcceptAppOrders", "autoAcceptQrTable", "autoAcceptQrCashier" FROM "Branch" WHERE "id" = $1',
+            branchId
+          );
+          if (row) {
+            branchAutoAcceptApp = Boolean(row.autoAcceptAppOrders);
+            branchAutoAcceptQrTable = Boolean(row.autoAcceptQrTable);
+            branchAutoAcceptQrCashier = Boolean(row.autoAcceptQrCashier);
           }
         } catch (e) {}
       }
@@ -510,6 +523,17 @@ const normalizePhone = (rawPhone) => {
       quantity: i.quantity,
     }));
 
+  const isQrTableOrder = Boolean(tableId) || (type && String(type).toUpperCase() === "DINE_IN");
+  const isQrCashierOrder = !isQrTableOrder && Boolean(qrCashierId);
+  const isAppOrder = !isQrTableOrder && !isQrCashierOrder && !posUnit && orderSource !== "pos";
+  const shouldAutoAccept = isQrTableOrder
+    ? branchAutoAcceptQrTable
+    : isQrCashierOrder
+      ? branchAutoAcceptQrCashier
+      : isAppOrder
+        ? branchAutoAcceptApp
+        : false;
+
   const order = await db.$transaction(async (tx) => {
     // Prevent double booking with transaction-level advisory locks
     if (tableId && selectedSlot && selectedSlotDate) {
@@ -570,7 +594,7 @@ const normalizePhone = (rawPhone) => {
     const createdOrder = await tx.order.create({
       data: {
         orderNumber: generateOrderNumber(),
-        status: (!status || status === "PENDING") && branchAutoAccept ? "ACCEPTED" : (status || "PENDING"),
+        status: (!status || status === "PENDING") && shouldAutoAccept ? "ACCEPTED" : (status || "PENDING"),
         userId: validUserId || null,
         customerId: finalCustomerId || null,
         customerPhone: normalizedCustomerPhone || customerPhone || null,

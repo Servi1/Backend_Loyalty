@@ -28,9 +28,19 @@ const getTicketStatus = catchAsync(async (req, res) => {
   res.json({ success: true, data: result.ticket, brand: result.brand });
 });
 
+const registerPushToken = catchAsync(async (req, res) => {
+  const data = await pagersService.registerTicketPushToken(
+    req.params.ticketId,
+    req.body,
+    mainPrisma
+  );
+  res.json({ success: true, data });
+});
+
 module.exports = {
   getPagerInfo,
   joinQueue,
   getTicketStatus,
+  registerPushToken,
 };
 
