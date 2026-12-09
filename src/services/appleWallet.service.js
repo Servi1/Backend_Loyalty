@@ -714,6 +714,234 @@ const generateCustomerStampPass = async ({ customerId, tenantId, phone, token })
   };
 };
 
+/**
+ * Generates an Apple Wallet .pkpass buffer for a Customer's Points Loyalty Card.
+ * Works even if the customer has 0 points!
+ * @param {Object} params - { customerId, tenantId, phone, token }
+ * @returns {Promise<{ buffer: Buffer, filename: string, customer: Object, tenant: Object, points: number, tier: string, lifetimeEarn: number }>}
+ */
+const generateCustomerPointsPass = async ({ customerId, tenantId, phone, token }) => {
+  let resolvedTenantId = tenantId;
+
+  if (token) {
+    try {
+      const decoded = decodeQrToken(token);
+      resolvedTenantId = decoded.tenantId || resolvedTenantId;
+    } catch (e) {
+      // Ignored
+    }
+  }
+
+  if (!resolvedTenantId) {
+    throw new ApiError(400, "Brand identifier (tenantId) is required");
+  }
+  if (!customerId && !phone) {
+    throw new ApiError(400, "Customer identifier (customerId or phone) is required");
+  }
+
+  let user = null;
+  if (customerId) {
+    user = await mainPrisma.appUser.findUnique({ where: { id: customerId } });
+  }
+  if (!user && phone) {
+    const candidates = getPhoneCandidates(phone);
+    user = await mainPrisma.appUser.findFirst({
+      where: { phone: { in: candidates } },
+    });
+  }
+
+  if (!user) {
+    throw new ApiError(404, "Customer not found");
+  }
+
+  const tenant = await mainPrisma.tenant.findFirst({
+    where: {
+      OR: [{ id: resolvedTenantId }, { slug: resolvedTenantId }],
+    },
+    select: {
+      id: true,
+      name: true,
+      slug: true,
+      logoUrl: true,
+      currency: true,
+      primaryColor: true,
+      loyaltyEnabled: true,
+      loyaltyEarnRate: true,
+      loyaltyRedeemRate: true,
+      loyaltyTiers: true,
+    },
+  });
+
+  if (!tenant) {
+    throw new ApiError(404, "Brand not found");
+  }
+
+  const wallet = await mainPrisma.wallet.findFirst({
+    where: { appUserId: user.id, tenantId: tenant.id },
+  });
+
+  const currentPoints = Number(wallet?.points || 0);
+  const lifetimeEarn = Number(wallet?.lifetimeEarn || 0);
+  const rawTier = (wallet?.tier || "bronze").toString();
+  const tierDisplay = rawTier.charAt(0).toUpperCase() + rawTier.slice(1);
+  const redeemRate = Number(tenant.loyaltyRedeemRate || 100);
+  const currency = tenant.currency || "SAR";
+  const approxValue = redeemRate > 0 ? (currentPoints / redeemRate).toFixed(2) : "0.00";
+
+  const brandName = tenant.name || "Servi Brand";
+  const customerName = user.name && user.name !== "Valued Customer" ? user.name : "Valued Customer";
+
+  const bgHex = "#111418";
+  const bgRgb = parseHexRgb(bgHex);
+  const fgColor = "rgb(255, 255, 255)";
+  const lblColor = "rgb(148, 163, 184)";
+
+  const certs = loadCertificates();
+  const assets = await loadDefaultAssets();
+  const brandLogoAssets = await loadBrandLogoAssets(tenant.logoUrl, assets);
+
+  const qrPayload = JSON.stringify({
+    customerId: user.id,
+    phone: user.phone,
+    tenantId: tenant.id,
+    type: "POINTS",
+  });
+
+  const phoneDigits = (user.phone || "").replace(/\D/g, "");
+  const pLast8 = phoneDigits.slice(-8);
+  const altText = pLast8.length >= 8
+    ? `SRV · ${pLast8.slice(0, 4)} · ${pLast8.slice(4)}`
+    : `SRV · ${phoneDigits.slice(-4) || "LOYALTY"}`;
+
+  const serialNumber = `points_${user.id}_${tenant.id}`;
+  const passTypeIdentifier = process.env.APPLE_PASS_TYPE_ID || "pass.servi.Pass.Type.ID.wallet";
+  const webServiceBaseUrl = (
+    process.env.APPLE_WALLET_WEB_SERVICE_URL ||
+    process.env.PUBLIC_API_URL ||
+    "https://test-api.intgservi.com/api"
+  ).replace(/\/+$/, "");
+
+  const passJson = {
+    passTypeIdentifier,
+    teamIdentifier: process.env.APPLE_TEAM_ID || "2CC693L34B",
+    serialNumber,
+    webServiceURL: `${webServiceBaseUrl}/app/apple-wallet`,
+    authenticationToken: computePassAuthToken(serialNumber),
+    organizationName: brandName,
+    description: `${brandName} Points Card`,
+    formatVersion: 1,
+    foregroundColor: fgColor,
+    backgroundColor: toRgbStr(bgRgb),
+    labelColor: lblColor,
+    logoText: brandName,
+    storeCard: {
+      headerFields: [
+        {
+          key: "tier",
+          label: "TIER",
+          value: tierDisplay.toUpperCase(),
+          textAlignment: "PKTextAlignmentRight",
+          changeMessage: "Tier updated: %@",
+        },
+      ],
+      primaryFields: [
+        {
+          key: "points",
+          label: "POINTS BALANCE",
+          value: `${currentPoints.toLocaleString()} pts`,
+          changeMessage: "Points balance updated: %@",
+        },
+      ],
+      secondaryFields: [
+        {
+          key: "value",
+          label: "EST. VALUE",
+          value: `${approxValue} ${currency}`,
+          textAlignment: "PKTextAlignmentLeft",
+        },
+        {
+          key: "member",
+          label: "MEMBER",
+          value: customerName,
+          textAlignment: "PKTextAlignmentRight",
+        },
+      ],
+      backFields: [
+        {
+          key: "instructions",
+          label: "How to Earn & Redeem Points",
+          value: "Show this pass to the cashier at checkout or order via Servi to earn points. Redeem your points for eligible items and rewards.",
+        },
+        {
+          key: "balanceDetails",
+          label: "Points Balance",
+          value: `${currentPoints.toLocaleString()} pts (Lifetime earned: ${lifetimeEarn.toLocaleString()} pts)`,
+        },
+        {
+          key: "redeemRateDetails",
+          label: "Redemption Rate",
+          value: `${redeemRate} pts = 1 ${currency}`,
+        },
+        {
+          key: "memberDetails",
+          label: "Customer Account",
+          value: `${customerName} (${user.phone})`,
+        },
+        {
+          key: "brandDetails",
+          label: "Brand",
+          value: `${brandName} — ${tierDisplay} Tier`,
+        },
+        {
+          key: "terms",
+          label: "Terms & Conditions",
+          value: "Points are earned and redeemed on eligible orders at participating branches. Cannot be exchanged for cash. Powered by Servi Loyalty.",
+        },
+      ],
+    },
+    barcode: {
+      format: "PKBarcodeFormatQR",
+      message: qrPayload,
+      messageEncoding: "iso-8859-1",
+      altText,
+    },
+    barcodes: [
+      {
+        format: "PKBarcodeFormatQR",
+        message: qrPayload,
+        messageEncoding: "iso-8859-1",
+        altText,
+      },
+    ],
+  };
+
+  const buffers = {
+    "pass.json": Buffer.from(JSON.stringify(passJson)),
+    "icon.png": assets.icon,
+    "icon@2x.png": assets.icon2x || assets.icon,
+    "icon@3x.png": assets.icon3x || assets.icon2x || assets.icon,
+    "logo.png": brandLogoAssets?.logo || assets.logo,
+    "logo@2x.png": brandLogoAssets?.logo2x || assets.logo2x || assets.logo,
+    "logo@3x.png": brandLogoAssets?.logo3x || assets.logo3x || assets.logo2x || assets.logo,
+  };
+
+  const pass = new PKPass(buffers, certs);
+  const buffer = pass.getAsBuffer();
+
+  const cleanBrand = brandName.replace(/[^a-zA-Z0-9]/g, "_");
+  const filename = `${cleanBrand}_PointsCard.pkpass`;
+
+  return {
+    buffer,
+    filename,
+    customer: user,
+    tenant,
+    points: currentPoints,
+    tier: tierDisplay,
+    lifetimeEarn,
+  };
+};
+
 const computePassAuthToken = (serialNumber) => {
   const secret =
     process.env.APPLE_PASS_AUTH_SECRET ||
@@ -806,11 +1034,11 @@ const sendApnsEmptyPush = (pushToken, passTypeIdentifier, certs) => {
  * Notify all registered iOS devices that a customer's stamp card pass changed.
  * Safe to call fire-and-forget; never throws.
  */
-const pushStampPassUpdate = async (customerId, tenantId) => {
+const pushWalletPassUpdate = async (prefix, customerId, tenantId) => {
   try {
     if (!customerId || !tenantId || !mainPrisma.appleWalletRegistration) return;
 
-    const serialNumber = `stamp_${customerId}_${tenantId}`;
+    const serialNumber = `${prefix}_${customerId}_${tenantId}`;
     const passTypeIdentifier =
       process.env.APPLE_PASS_TYPE_ID || "pass.servi.Pass.Type.ID.wallet";
 
@@ -843,15 +1071,31 @@ const pushStampPassUpdate = async (customerId, tenantId) => {
       })
     );
   } catch (err) {
-    console.warn("[APPLE WALLET APNs] pushStampPassUpdate error:", err.message);
+    console.warn(`[APPLE WALLET APNs] pushWalletPassUpdate(${prefix}) error:`, err.message);
   }
 };
+
+/**
+ * Notify all registered iOS devices that a customer's stamp card pass changed.
+ * Safe to call fire-and-forget; never throws.
+ */
+const pushStampPassUpdate = (customerId, tenantId) =>
+  pushWalletPassUpdate("stamp", customerId, tenantId);
+
+/**
+ * Notify all registered iOS devices that a customer's points card pass changed.
+ * Safe to call fire-and-forget; never throws.
+ */
+const pushPointsPassUpdate = (customerId, tenantId) =>
+  pushWalletPassUpdate("points", customerId, tenantId);
 
 module.exports = {
   generateCouponPass,
   generateCustomerStampPass,
+  generateCustomerPointsPass,
   createStampStripSvg,
   computePassAuthToken,
   verifyPassAuthToken,
   pushStampPassUpdate,
+  pushPointsPassUpdate,
 };

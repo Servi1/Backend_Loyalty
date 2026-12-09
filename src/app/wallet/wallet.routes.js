@@ -20,9 +20,14 @@ const router = Router({ mergeParams: true });
 // Public endpoint for customer menu to query available points balance & daily redemption limits by phone
 router.get("/public-lookup", ctrl.lookupPhone);
 
+// Public/direct Apple Wallet .pkpass download (for iOS Safari / React Native Linking.openURL)
+router.get("/public/apple-wallet", ctrl.downloadCustomerPointsPass);
+router.get("/customer/:customerId/apple-wallet", ctrl.downloadCustomerPointsPass);
+
 router.use(authenticateAppUser);
 
 router.get("/", ctrl.getWallet);
+router.get("/apple-wallet", ctrl.downloadCustomerPointsPass);
 router.get("/all", ctrl.getAllWallets);
 router.get("/wallets", ctrl.getAllWallets);
 router.get("/transactions", ctrl.getTransactions);

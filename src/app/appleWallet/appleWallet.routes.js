@@ -137,16 +137,17 @@ router.get("/v1/passes/:passTypeIdentifier/:serialNumber", async (req, res, next
     }
 
     const parts = String(serialNumber).split("_");
-    if (parts[0] !== "stamp" || parts.length < 3) {
+    const passKind = parts[0];
+    if ((passKind !== "stamp" && passKind !== "points") || parts.length < 3) {
       return res.status(404).send();
     }
     const customerId = parts[1];
     const tenantId = parts.slice(2).join("_");
 
-    const { buffer } = await appleWalletService.generateCustomerStampPass({
-      customerId,
-      tenantId,
-    });
+    const { buffer } =
+      passKind === "points"
+        ? await appleWalletService.generateCustomerPointsPass({ customerId, tenantId })
+        : await appleWalletService.generateCustomerStampPass({ customerId, tenantId });
 
     res.setHeader("Content-Type", "application/vnd.apple.pkpass");
     res.setHeader("Last-Modified", new Date().toUTCString());
