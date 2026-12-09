@@ -553,32 +553,57 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
     }
   }
 
-  // Prevent double booking for scheduled staff specialists
-  if (staffId && selectedSlot && selectedSlotDate) {
+  // Prevent double booking for scheduled staff specialists (order-level and per-item)
+  const staffSlotChecks = [];
+  const seenStaffSlotKeys = new Set();
+  const addStaffSlotCheck = (sId, sDate, sSlot) => {
+    if (!sId || !sDate || !sSlot) return;
+    const key = `${sId}__${sDate}__${sSlot}`;
+    if (!seenStaffSlotKeys.has(key)) {
+      seenStaffSlotKeys.add(key);
+      staffSlotChecks.push({ staffId: sId, selectedSlotDate: sDate, selectedSlot: sSlot });
+    }
+  };
+  addStaffSlotCheck(staffId, selectedSlotDate, selectedSlot);
+  if (Array.isArray(items)) {
+    const withinOrderKeys = new Set();
+    for (const item of items) {
+      if (item?.staffId && item?.selectedSlotDate && item?.selectedSlot) {
+        const k = `${item.staffId}__${item.selectedSlotDate}__${item.selectedSlot}`;
+        if (withinOrderKeys.has(k)) {
+          throw new ApiError(409, `The selected specialist is already booked for ${item.selectedSlotDate} at ${item.selectedSlot}. Please choose a different time slot.`);
+        }
+        withinOrderKeys.add(k);
+        addStaffSlotCheck(item.staffId, item.selectedSlotDate, item.selectedSlot);
+      }
+    }
+  }
+
+  for (const check of staffSlotChecks) {
     const existingStaffBooking = await db.order.findFirst({
       where: {
-        staffId,
-        selectedSlotDate,
-        selectedSlot,
+        staffId: check.staffId,
+        selectedSlotDate: check.selectedSlotDate,
+        selectedSlot: check.selectedSlot,
         status: { notIn: ["CANCELLED", "REFUNDED"] }
       }
     });
     if (existingStaffBooking) {
-      throw new ApiError(409, `The selected specialist is already booked for ${selectedSlotDate} at ${selectedSlot}. Please choose a different time slot.`);
+      throw new ApiError(409, `The selected specialist is already booked for ${check.selectedSlotDate} at ${check.selectedSlot}. Please choose a different time slot.`);
     }
 
     const existingItemBooking = await db.orderItem.findFirst({
       where: {
-        staffId,
-        selectedSlotDate,
-        selectedSlot,
+        staffId: check.staffId,
+        selectedSlotDate: check.selectedSlotDate,
+        selectedSlot: check.selectedSlot,
         order: {
           status: { notIn: ["CANCELLED", "REFUNDED"] }
         }
       }
     });
     if (existingItemBooking) {
-      throw new ApiError(409, `The selected specialist is already booked for ${selectedSlotDate} at ${selectedSlot}. Please choose a different time slot.`);
+      throw new ApiError(409, `The selected specialist is already booked for ${check.selectedSlotDate} at ${check.selectedSlot}. Please choose a different time slot.`);
     }
   }
 
@@ -1241,8 +1266,8 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
       }
     }
 
-    if (staffId && selectedSlot && selectedSlotDate) {
-      const staffLockKey = `slot_stf_${staffId}_${selectedSlotDate}_${selectedSlot}`;
+    for (const check of staffSlotChecks) {
+      const staffLockKey = `slot_stf_${check.staffId}_${check.selectedSlotDate}_${check.selectedSlot}`;
       try {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${staffLockKey}))`;
       } catch (lockErr) {
@@ -1250,28 +1275,28 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
       }
       const existingStaffBooking = await tx.order.findFirst({
         where: {
-          staffId,
-          selectedSlotDate,
-          selectedSlot,
+          staffId: check.staffId,
+          selectedSlotDate: check.selectedSlotDate,
+          selectedSlot: check.selectedSlot,
           status: { notIn: ["CANCELLED", "REFUNDED"] }
         }
       });
       if (existingStaffBooking) {
-        throw new ApiError(409, `The selected specialist is already booked for ${selectedSlotDate} at ${selectedSlot}. Please choose a different time slot.`);
+        throw new ApiError(409, `The selected specialist is already booked for ${check.selectedSlotDate} at ${check.selectedSlot}. Please choose a different time slot.`);
       }
 
       const existingItemBooking = await tx.orderItem.findFirst({
         where: {
-          staffId,
-          selectedSlotDate,
-          selectedSlot,
+          staffId: check.staffId,
+          selectedSlotDate: check.selectedSlotDate,
+          selectedSlot: check.selectedSlot,
           order: {
             status: { notIn: ["CANCELLED", "REFUNDED"] }
           }
         }
       });
       if (existingItemBooking) {
-        throw new ApiError(409, `The selected specialist is already booked for ${selectedSlotDate} at ${selectedSlot}. Please choose a different time slot.`);
+        throw new ApiError(409, `The selected specialist is already booked for ${check.selectedSlotDate} at ${check.selectedSlot}. Please choose a different time slot.`);
       }
     }
 

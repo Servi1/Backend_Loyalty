@@ -215,7 +215,9 @@ const bumpOrder = async (db, orderId, tenantId) => {
   // Sync status to main aggregatedOrder
   await syncToAggregatedOrder(db, tenantId, updated).catch(console.error);
 
-  return mapDbOrderToKds(updated);
+  const kdsOrder = mapDbOrderToKds(updated);
+  Object.defineProperty(kdsOrder, "_rawOrder", { value: updated, enumerable: false });
+  return kdsOrder;
 };
 
 /**
@@ -268,7 +270,9 @@ const recallOrder = async (db, orderId, tenantId) => {
   // Sync status to main aggregatedOrder
   await syncToAggregatedOrder(db, tenantId, updated).catch(console.error);
 
-  return mapDbOrderToKds(updated);
+  const kdsOrder = mapDbOrderToKds(updated);
+  Object.defineProperty(kdsOrder, "_rawOrder", { value: updated, enumerable: false });
+  return kdsOrder;
 };
 
 module.exports = {

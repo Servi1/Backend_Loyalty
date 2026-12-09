@@ -876,6 +876,16 @@ const getAllWallets = async (db, userId) => {
     orderBy: { createdAt: "desc" },
   });
 
+  // ── Fetch redeemed coupons so clients can hide cards after all stamps are collected & claimed ──
+  const redeemedCoupons = await mainPrisma.earnedCoupon.findMany({
+    where: {
+      appUserId: userId,
+      isUsed: true,
+    },
+    select: { tenantId: true },
+  });
+  const redeemedTenantIds = new Set(redeemedCoupons.map((c) => c.tenantId));
+
   // ── Fetch the AppUser so we can embed phone in the stamp QR payload ──
   const appUser = await mainPrisma.appUser.findUnique({
     where: { id: userId },
@@ -922,6 +932,7 @@ const getAllWallets = async (db, userId) => {
         enabled: stampProg.enabled !== false,
       } : null,
       stampQrPayload,  // QR the customer shows to the cashier to earn stamps
+      stampRewardClaimed: Boolean(!coupon && currentStamps === 0 && redeemedTenantIds.has(w.tenantId)),
       activeCoupon: coupon ? {
         id: coupon.id,
         code: coupon.code,

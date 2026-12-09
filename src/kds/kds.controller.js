@@ -1,5 +1,6 @@
 const catchAsync = require("../utils/catchAsync");
 const kdsService = require("./kds.service");
+const { emitOrderUpdate } = require("../socket/emitOrderUpdate");
 
 /** GET /api/kds/orders */
 const getOrders = catchAsync(async (req, res) => {
@@ -12,6 +13,7 @@ const getOrders = catchAsync(async (req, res) => {
 const bumpOrder = catchAsync(async (req, res) => {
   const { id } = req.params;
   const result = await kdsService.bumpOrder(req.tenantDb, id, req.tenantId);
+  emitOrderUpdate(req.app.get("io"), result?._rawOrder, req.tenantId);
   res.status(200).json({ success: true, data: result });
 });
 
@@ -19,6 +21,7 @@ const bumpOrder = catchAsync(async (req, res) => {
 const recallOrder = catchAsync(async (req, res) => {
   const { id } = req.params;
   const result = await kdsService.recallOrder(req.tenantDb, id, req.tenantId);
+  emitOrderUpdate(req.app.get("io"), result?._rawOrder, req.tenantId);
   res.status(200).json({ success: true, data: result });
 });
 

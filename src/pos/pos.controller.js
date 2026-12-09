@@ -1,5 +1,6 @@
 const catchAsync = require("../utils/catchAsync");
 const posService = require("./pos.service");
+const { emitOrderUpdate } = require("../socket/emitOrderUpdate");
 const { getAppImageURL } = require("../config");
 
 // Helper to resolve menuItem image URLs in orders
@@ -65,6 +66,7 @@ const updateOrderStatus = catchAsync(async (req, res) => {
   const { id } = req.params;
   const { status, paymentMethod } = req.body;
   const order = await posService.updateOrderStatus(req.tenantDb, id, status, req.tenantId, paymentMethod);
+  emitOrderUpdate(req.app.get("io"), order, req.tenantId);
   res.status(200).json({ success: true, data: resolveOrderImages(order) });
 });
 

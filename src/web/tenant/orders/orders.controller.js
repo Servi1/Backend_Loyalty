@@ -74,7 +74,11 @@ const updateStatus = catchAsync(async (req, res) => {
     if (req.tenantId) {
       io.to(`tenant:${req.tenantId}`).emit("order:updated", order);
     }
-    io.to(`user:${order.userId}`).emit("order:status", order);
+    const customerTargetId = order.customerId || order.userId;
+    if (customerTargetId) {
+      io.to(`user:${customerTargetId}`).emit("order:updated", order);
+      io.to(`user:${customerTargetId}`).emit("order:status", order);
+    }
   }
   try {
     const apnsLiveActivity = require("../../../services/apnsLiveActivity.service");
