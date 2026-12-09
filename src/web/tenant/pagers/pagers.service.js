@@ -2,6 +2,7 @@ const ApiError = require("../../../utils/ApiError");
 const mainPrisma = require("../../../config/prisma");
 const { getTenantClient } = require("../../../config/tenantManager");
 const { sendOrderReadySms, formatForOurSms } = require("../../../services/oursms.service");
+const { sendPagerReadyPush } = require("../../../services/apns.service");
 const crypto = require("crypto");
 
 /**
@@ -77,6 +78,8 @@ const ensureTables = async (db, mainClient = mainPrisma) => {
       await db.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "idx_pagerticket_branch" ON "PagerTicket"("branchId")');
       await db.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "idx_pagerticket_status" ON "PagerTicket"("status")');
       await db.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "idx_pagerticket_phone" ON "PagerTicket"("phone")');
+      await db.$executeRawUnsafe('ALTER TABLE "PagerTicket" ADD COLUMN IF NOT EXISTS "pushToken" TEXT');
+      await db.$executeRawUnsafe('ALTER TABLE "PagerTicket" ADD COLUMN IF NOT EXISTS "pushPlatform" TEXT');
     } catch (err) {
       // Non-fatal if tables exist
     }
@@ -436,6 +439,17 @@ const updateTicketStatus = async (db, mainClient, pagerId, ticketId, body, tenan
     } catch (smsErr) {
       console.warn("[PAGER SMS NOTICE]", smsErr.message);
     }
+
+    // Send APNs Push Notification (for iOS App Clip lock-screen alert + sound)
+    if (ticket.pushToken) {
+      sendPagerReadyPush(ticket.pushToken, {
+        orderNumber: ticket.orderNumber,
+        brandName: tenant?.name,
+        branchName: ticket.branchName,
+        ticketId: ticket.id,
+        pagerId: ticket.pagerId,
+      }).catch((err) => console.warn("[PAGER APNS NOTICE]", err.message));
+    }
   } else if (targetStatus === "COLLECTED") {
     if (ticket.status !== "READY") {
       throw new ApiError(400, `Cannot mark COLLECTED from current status "${ticket.status}". Ticket must be READY first.`);
@@ -508,6 +522,17 @@ const notifyCustomerTicket = async (db, pagerId, ticketId, tenant, io) => {
     await sendOrderReadySms(ticket.phone, ticket.orderNumber, tenant?.name, ticket.branchName);
   } catch (smsErr) {
     console.warn("[PAGER SMS RE-NOTIFY]", smsErr.message);
+  }
+
+  // Re-send APNs Push Notification
+  if (ticket.pushToken) {
+    sendPagerReadyPush(ticket.pushToken, {
+      orderNumber: ticket.orderNumber,
+      brandName: tenant?.name,
+      branchName: ticket.branchName,
+      ticketId: ticket.id,
+      pagerId: ticket.pagerId,
+    }).catch((err) => console.warn("[PAGER APNS RE-NOTIFY]", err.message));
   }
 
   const updatedTicket = { ...ticket, reNotified: true, reNotifiedAt: new Date().toISOString() };
@@ -698,14 +723,26 @@ const submitCustomerTicket = async (pagerId, body, mainClient = mainPrisma, io) 
     LIMIT 1
   `, pagerId, normalizedPhone);
 
+  const pushToken = body.pushToken ? String(body.pushToken).trim() : null;
+  const pushPlatform = body.pushPlatform ? String(body.pushPlatform).trim() : (pushToken ? "ios_app_clip" : null);
+
   if (existingActive && existingActive.length > 0) {
-    if (orderNum) {
+    if (orderNum || pushToken) {
       await tenantDb.$executeRawUnsafe(
-        'UPDATE "PagerTicket" SET "orderNumber" = $1, "updatedAt" = NOW() WHERE "id" = $2',
-        orderNum,
+        `UPDATE "PagerTicket"
+         SET "orderNumber" = COALESCE($1, "orderNumber"),
+             "pushToken" = COALESCE($2, "pushToken"),
+             "pushPlatform" = COALESCE($3, "pushPlatform"),
+             "updatedAt" = NOW()
+         WHERE "id" = $4`,
+        orderNum || null,
+        pushToken || null,
+        pushPlatform || null,
         existingActive[0].id
       ).catch(() => null);
-      existingActive[0].orderNumber = orderNum;
+      if (orderNum) existingActive[0].orderNumber = orderNum;
+      if (pushToken) existingActive[0].pushToken = pushToken;
+      if (pushPlatform) existingActive[0].pushPlatform = pushPlatform;
       if (io) {
         io.to(`pager:${pager.id}`).emit("pager:ticket_updated", existingActive[0]);
         io.to(`branch:${pager.branchId}`).emit("pager:ticket_updated", existingActive[0]);
@@ -724,11 +761,11 @@ const submitCustomerTicket = async (pagerId, body, mainClient = mainPrisma, io) 
   await tenantDb.$executeRawUnsafe(`
     INSERT INTO "PagerTicket" (
       "id", "pagerId", "branchId", "phone", "countryCode", "rawPhone",
-      "appUserId", "orderNumber", "status", "waitingAt", "createdAt", "updatedAt"
+      "appUserId", "orderNumber", "pushToken", "pushPlatform", "status", "waitingAt", "createdAt", "updatedAt"
     ) VALUES (
-      $1, $2, $3, $4, $5, $6, $7, $8, 'WAITING', NOW(), NOW(), NOW()
+      $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'WAITING', NOW(), NOW(), NOW()
     )
-  `, ticketId, pager.id, pager.branchId, normalizedPhone, countryCode, rawPhone, appUser?.id || null, orderNum);
+  `, ticketId, pager.id, pager.branchId, normalizedPhone, countryCode, rawPhone, appUser?.id || null, orderNum, pushToken, pushPlatform);
 
   const createdRows = await tenantDb.$queryRawUnsafe(`
     SELECT t.*, json_build_object('id', b.id, 'name', b.name, 'nameAr', b."nameAr") as branch
@@ -795,6 +832,47 @@ const getPublicTicketStatus = async (ticketId, mainClient = mainPrisma) => {
   throw new ApiError(404, "Ticket not found");
 };
 
+/**
+ * Register or update an APNs/push token on a public pager ticket.
+ */
+const registerTicketPushToken = async (ticketId, { pushToken, pushPlatform } = {}, mainClient = mainPrisma) => {
+  const cleanToken = String(pushToken || "").trim();
+  if (!cleanToken) {
+    throw new ApiError(400, "pushToken is required");
+  }
+  const platform = pushPlatform ? String(pushPlatform).trim() : "ios_app_clip";
+
+  const tenants = await mainClient.tenant.findMany({
+    where: { isActive: true },
+    select: { id: true, dbUrl: true }
+  });
+
+  for (const tenant of tenants) {
+    try {
+      const tdb = getTenantClient(tenant.dbUrl);
+      await ensureTables(tdb);
+      const rows = await tdb.$queryRawUnsafe(
+        'SELECT "id" FROM "PagerTicket" WHERE "id" = $1 LIMIT 1',
+        ticketId
+      ).catch(() => []);
+
+      if (rows && rows.length > 0) {
+        await tdb.$executeRawUnsafe(
+          'UPDATE "PagerTicket" SET "pushToken" = $1, "pushPlatform" = $2, "updatedAt" = NOW() WHERE "id" = $3',
+          cleanToken,
+          platform,
+          ticketId
+        );
+        return { ticketId, pushToken: cleanToken, pushPlatform: platform };
+      }
+    } catch {
+      // Continue
+    }
+  }
+
+  throw new ApiError(404, "Ticket not found");
+};
+
 module.exports = {
   ensureTables,
   getAll,
@@ -809,5 +887,6 @@ module.exports = {
   getPublicPagerInfo,
   submitCustomerTicket,
   getPublicTicketStatus,
+  registerTicketPushToken,
   normalizePhoneNumber,
 };

@@ -440,12 +440,23 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
   });
   if (!branch) throw new ApiError(404, "Branch not found");
 
-  let branchAutoAccept = Boolean(branch.autoAcceptOrders);
-  if (branch.autoAcceptOrders === undefined) {
+  let branchAutoAcceptApp = Boolean(branch.autoAcceptAppOrders);
+  let branchAutoAcceptQrTable = Boolean(branch.autoAcceptQrTable);
+  let branchAutoAcceptQrCashier = Boolean(branch.autoAcceptQrCashier);
+  if (
+    branch.autoAcceptAppOrders === undefined ||
+    branch.autoAcceptQrTable === undefined ||
+    branch.autoAcceptQrCashier === undefined
+  ) {
     try {
-      const [row] = await db.$queryRawUnsafe('SELECT "autoAcceptOrders" FROM "Branch" WHERE "id" = $1', branchId);
-      if (row && row.autoAcceptOrders !== undefined) {
-        branchAutoAccept = Boolean(row.autoAcceptOrders);
+      const [row] = await db.$queryRawUnsafe(
+        'SELECT "autoAcceptOrders", "autoAcceptAppOrders", "autoAcceptQrTable", "autoAcceptQrCashier" FROM "Branch" WHERE "id" = $1',
+        branchId
+      );
+      if (row) {
+        branchAutoAcceptApp = Boolean(row.autoAcceptAppOrders);
+        branchAutoAcceptQrTable = Boolean(row.autoAcceptQrTable);
+        branchAutoAcceptQrCashier = Boolean(row.autoAcceptQrCashier);
       }
     } catch (e) {}
   }
@@ -479,6 +490,14 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
   const isDineIn = (type && type.toUpperCase() === "DINE_IN") || !!tableId;
   const isQrCashier = !isDineIn && !!qrCashierId;
   const isNativeApp = !isDineIn && !isQrCashier && !body.posUnit;
+
+  const shouldAutoAccept = isDineIn
+    ? branchAutoAcceptQrTable
+    : isQrCashier
+      ? branchAutoAcceptQrCashier
+      : isNativeApp
+        ? branchAutoAcceptApp
+        : false;
 
   // Resolve effective order type ID (explicit customOrderTypeId, or Dine-In custom order type for table/DINE_IN orders)
   let effectiveOrderTypeId = customOrderTypeId || null;
@@ -1303,7 +1322,7 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
     const createdOrder = await tx.order.create({
       data: {
         orderNumber,
-        status: branchAutoAccept ? "ACCEPTED" : "PENDING",
+        status: shouldAutoAccept ? "ACCEPTED" : "PENDING",
         customerId: finalCustomerId,
         customerPhone: customerPhone ? normalisePhone(customerPhone) : null,
         branchId,

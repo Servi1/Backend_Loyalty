@@ -129,6 +129,9 @@ model Branch {
   lng       Float?
   isOpen    Boolean @default(true)
   autoAcceptOrders Boolean @default(false)
+  autoAcceptAppOrders Boolean @default(false)
+  autoAcceptQrTable   Boolean @default(false)
+  autoAcceptQrCashier Boolean @default(false)
   ordersEnabled Boolean @default(true)
   menuEnabled   Boolean @default(true)
   tablesEnabled Boolean @default(true)
