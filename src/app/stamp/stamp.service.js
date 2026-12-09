@@ -590,6 +590,7 @@ const verifyOtpAndGetStampCard = async ({ phone: rawPhone, code, name, token, te
     activeCouponData = {
       id: activeCoupon.id,
       code: activeCoupon.code,
+      status: activeCoupon.status || "ACTIVE",
       prizeLabel: activeCoupon.prizeLabel,
       itemName: activeCoupon.prizeLabel?.replace("Free ", "")?.replace(" (Stamp Reward)", "") || "Reward Item",
       menuItemId: activeCoupon.menuItemId || null,
@@ -708,6 +709,7 @@ const getCustomerStampCard = async ({ customerId, tenantId, token }) => {
     activeCouponData = {
       id: activeCoupon.id,
       code: activeCoupon.code,
+      status: activeCoupon.status || "ACTIVE",
       prizeLabel: activeCoupon.prizeLabel,
       itemName: activeCoupon.prizeLabel?.replace("Free ", "")?.replace(" (Stamp Reward)", "") || "Reward Item",
       menuItemId: activeCoupon.menuItemId || null,
@@ -899,6 +901,9 @@ const claimRewardCoupon = async ({ customerId, tenantId, menuItemId }) => {
   });
 
   if (existingActive) {
+    if (existingActive.status === "PROCESSING") {
+      throw new ApiError(400, "Your stamp reward is currently being processed in a pending order.");
+    }
     const couponQrPayload = JSON.stringify({
       code: existingActive.code,
       tenantId: tenant.id,

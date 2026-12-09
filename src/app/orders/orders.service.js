@@ -430,6 +430,19 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
           }
         }
       }
+    } else if (isFreeRewardOrder && userId && tenantId) {
+      const pendingStampCoupon = await mainPrisma.earnedCoupon.findFirst({
+        where: {
+          appUserId: userId,
+          tenantId,
+          isUsed: false,
+          status: "PROCESSING",
+          expiresAt: { gt: new Date() },
+        },
+      });
+      if (pendingStampCoupon) {
+        throw new ApiError(400, `Reward coupon code ${pendingStampCoupon.code} is currently being processed in an active order.`);
+      }
     }
   }
 
