@@ -1,6 +1,7 @@
 const catchAsync = require("../../../utils/catchAsync");
 const ordersService = require("./orders.service");
 const ApiError = require("../../../utils/ApiError");
+const { emitOrderUpdate } = require("../../../socket/emitOrderUpdate");
 
 const create = catchAsync(async (req, res) => {
   if (req.tenant.subPos === false && req.user && req.user.role === "CASHIER") {
@@ -68,22 +69,7 @@ const updateStatus = catchAsync(async (req, res) => {
     req.body.notes
   );
   // Notify via socket
-  const io = req.app.get("io");
-  if (io) {
-    io.to(`branch:${order.branchId}`).emit("order:updated", order);
-    if (req.tenantId) {
-      io.to(`tenant:${req.tenantId}`).emit("order:updated", order);
-    }
-    const customerTargetId = order.customerId || order.userId;
-    if (customerTargetId) {
-      io.to(`user:${customerTargetId}`).emit("order:updated", order);
-      io.to(`user:${customerTargetId}`).emit("order:status", order);
-    }
-  }
-  try {
-    const apnsLiveActivity = require("../../../services/apnsLiveActivity.service");
-    apnsLiveActivity.sendOrderUpdate(order).catch(() => {});
-  } catch { /* non-critical */ }
+  emitOrderUpdate(req.app.get("io"), order, req.tenantId);
   res.json({ success: true, data: order });
 });
 
@@ -95,22 +81,7 @@ const updateOrder = catchAsync(async (req, res) => {
     req.tenantId
   );
   // Notify via socket
-  const io = req.app.get("io");
-  if (io) {
-    io.to(`branch:${order.branchId}`).emit("order:updated", order);
-    if (req.tenantId) {
-      io.to(`tenant:${req.tenantId}`).emit("order:updated", order);
-    }
-    const customerTargetId = order.customerId || order.userId;
-    if (customerTargetId) {
-      io.to(`user:${customerTargetId}`).emit("order:updated", order);
-      io.to(`user:${customerTargetId}`).emit("order:status", order);
-    }
-  }
-  try {
-    const apnsLiveActivity = require("../../../services/apnsLiveActivity.service");
-    apnsLiveActivity.sendOrderUpdate(order).catch(() => {});
-  } catch { /* non-critical */ }
+  emitOrderUpdate(req.app.get("io"), order, req.tenantId);
   res.json({ success: true, data: order });
 });
 
