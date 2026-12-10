@@ -127,8 +127,16 @@ const downloadCustomerPointsPass = catchAsync(async (req, res) => {
   res.status(200).send(buffer);
 });
 
+// ─── GET /wallet/tiers ────────────────────────────────────────────────────────
+const getLoyaltyTiers = catchAsync(async (req, res) => {
+  const tenantId = req.query.tenantId || req.params.tenantId || req.tenantId || null;
+  const tiers = await walletService.getLoyaltyTiers(tenantId);
+  res.json({ success: true, data: tiers });
+});
+
 module.exports = {
   getWallet,
+  getLoyaltyTiers,
   getAllWallets,
   getTransactions,
   transferPoints,

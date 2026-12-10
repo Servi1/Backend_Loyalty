@@ -24,6 +24,9 @@ router.get("/public-lookup", ctrl.lookupPhone);
 router.get("/public/apple-wallet", ctrl.downloadCustomerPointsPass);
 router.get("/customer/:customerId/apple-wallet", ctrl.downloadCustomerPointsPass);
 
+// Public endpoint for dynamic loyalty tier details
+router.get("/tiers", ctrl.getLoyaltyTiers);
+
 router.use(authenticateAppUser);
 
 router.get("/", ctrl.getWallet);

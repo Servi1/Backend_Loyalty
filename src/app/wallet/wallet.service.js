@@ -1719,9 +1719,36 @@ const lookupWalletByPhone = async (db, tenantId, phone) => {
   };
 };
 
+/**
+ * Fetch configured loyalty tiers dynamically for a tenant or globally.
+ */
+const getLoyaltyTiers = async (tenantId) => {
+  let tiers = DEFAULT_LOYALTY_TIERS;
+
+  if (tenantId && tenantId !== "default" && tenantId !== "all") {
+    const tenant = await resolveTenant(tenantId);
+    if (tenant && Array.isArray(tenant.loyaltyTiers) && tenant.loyaltyTiers.length > 0) {
+      tiers = tenant.loyaltyTiers;
+    }
+  } else {
+    const sampleTenant = await mainPrisma.tenant.findFirst({
+      where: { NOT: { loyaltyTiers: { equals: [] } } },
+      select: { loyaltyTiers: true },
+    });
+    if (sampleTenant && Array.isArray(sampleTenant.loyaltyTiers) && sampleTenant.loyaltyTiers.length > 0) {
+      tiers = sampleTenant.loyaltyTiers;
+    }
+  }
+
+  return tiers
+    .filter((t) => t.status === "active" || t.status === undefined)
+    .sort((a, b) => Number(a.level || 0) - Number(b.level || 0));
+};
+
 module.exports = {
   DEFAULT_LOYALTY_TIERS,
   getCustomerTierDetails,
+  getLoyaltyTiers,
   getWallet,
   getAllWallets,
   getTransactions,

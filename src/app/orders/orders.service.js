@@ -1705,8 +1705,9 @@ const getMyOrders = async (db, userId, { page = 1, limit = 20, tenantId = null }
       db.order.findMany({
         where: userMatchCondition,
         include: {
-          items: { include: { menuItem: { select: { id: true, name: true, nameAr: true, price: true } } } },
+          items: { include: { menuItem: { select: { id: true, name: true, nameAr: true, price: true, prepTime: true } } } },
           branch: { select: { id: true, name: true, nameAr: true, address: true, lat: true, lng: true } },
+          customOrderType: { select: { id: true, name: true, nameAr: true } },
         },
         orderBy: { createdAt: "desc" },
         skip,
@@ -1784,8 +1785,9 @@ const getMyOrders = async (db, userId, { page = 1, limit = 20, tenantId = null }
         const detailedOrder = await tenantDb.order.findUnique({
           where: { id: mainOrder.id },
           include: {
-            items: { include: { menuItem: { select: { id: true, name: true, nameAr: true, price: true } } } },
+            items: { include: { menuItem: { select: { id: true, name: true, nameAr: true, price: true, prepTime: true } } } },
             branch: { select: { id: true, name: true, nameAr: true, address: true, lat: true, lng: true } },
+            customOrderType: { select: { id: true, name: true, nameAr: true } },
           },
         });
         if (detailedOrder) {
@@ -1856,8 +1858,9 @@ const getOrder = async (db, orderId, userId, tenantId = null, tenantObj = null) 
     detailedOrder = await db.order.findFirst({
       where: userMatchCondition,
       include: {
-        items: { include: { menuItem: { select: { id: true, name: true, nameAr: true, price: true } } } },
+        items: { include: { menuItem: { select: { id: true, name: true, nameAr: true, price: true, prepTime: true } } } },
         branch: { select: { id: true, name: true, nameAr: true, address: true, lat: true, lng: true } },
+        customOrderType: { select: { id: true, name: true, nameAr: true } },
         table: true,
       },
     });
@@ -1899,8 +1902,9 @@ const getOrder = async (db, orderId, userId, tenantId = null, tenantObj = null) 
     detailedOrder = await tenantDb.order.findUnique({
       where: { id: orderId },
       include: {
-        items: { include: { menuItem: { select: { id: true, name: true, nameAr: true, price: true } } } },
+        items: { include: { menuItem: { select: { id: true, name: true, nameAr: true, price: true, prepTime: true } } } },
         branch: { select: { id: true, name: true, nameAr: true, address: true, lat: true, lng: true } },
+        customOrderType: { select: { id: true, name: true, nameAr: true } },
         table: true,
       },
     });
