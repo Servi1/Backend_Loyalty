@@ -227,13 +227,18 @@ async function run() {
   const tenants = readSheetRows(wb, "Tenants");
   const locationGroups = readSheetRows(wb, "LocationGroups");
   const branches = readSheetRows(wb, "Branches");
+  const orderTypes = readSheetRows(wb, "OrderTypes");
   const staff = readSheetRows(wb, "Staff");
+  const staffSchedules = readSheetRows(wb, "StaffSchedules");
   const menuCategories = readSheetRows(wb, "MenuCategories");
   const menuItems = readSheetRows(wb, "MenuItems");
   const posDevices = readSheetRows(wb, "PosDevices");
   const pagerDevices = readSheetRows(wb, "PagerDevices");
   const qrCashiers = readSheetRows(wb, "QrCashiers");
   const qrTables = readSheetRows(wb, "QrTables");
+  const loyaltyConfigs = readSheetRows(wb, "LoyaltyConfig");
+  const loyaltyTiersRows = readSheetRows(wb, "LoyaltyTiers");
+  const stampProgramRows = readSheetRows(wb, "StampPrograms");
 
   // Validate basic structure
   if (tenants.length === 0) {
@@ -254,13 +259,18 @@ async function run() {
   console.log(`  Tenants:         ${tenants.length}`);
   console.log(`  LocationGroups:  ${locationGroups.length}`);
   console.log(`  Branches:        ${branches.length}`);
+  console.log(`  OrderTypes:      ${orderTypes.length}`);
   console.log(`  Staff:           ${staff.length}`);
+  console.log(`  StaffSchedules:  ${staffSchedules.length}`);
   console.log(`  MenuCategories:  ${menuCategories.length}`);
   console.log(`  MenuItems:       ${menuItems.length}`);
   console.log(`  PosDevices:      ${posDevices.length}`);
   console.log(`  PagerDevices:    ${pagerDevices.length}`);
   console.log(`  QrCashiers:      ${qrCashiers.length}`);
-  console.log(`  QrTables:        ${qrTables.length}\n`);
+  console.log(`  QrTables:        ${qrTables.length}`);
+  console.log(`  LoyaltyConfig:   ${loyaltyConfigs.length}`);
+  console.log(`  LoyaltyTiers:    ${loyaltyTiersRows.length}`);
+  console.log(`  StampPrograms:   ${stampProgramRows.length}\n`);
 
   if (DRY_RUN) {
     console.log("Dry run validation passed! No changes were written.");
@@ -451,21 +461,78 @@ async function run() {
       });
     }
 
+    // 2b-2. Order Types (CustomOrderType)
+    const tOrderTypes = orderTypes.filter((ot) => ot.tenantSlug === slug);
+    const orderTypeMap = new Map();
+    const allBranchIdsForOt = [...branchMap.values()].map((b) => b.id);
+    for (const ot of tOrderTypes) {
+      let targetBranchIds = [];
+      if (!ot.branchNames || ot.branchNames.toUpperCase() === "ALL") {
+        targetBranchIds = allBranchIdsForOt;
+      } else {
+        targetBranchIds = ot.branchNames
+          .split(",")
+          .map((n) => branchMap.get(n.trim())?.id)
+          .filter(Boolean);
+      }
+
+      let existingOt = await tenantDb.customOrderType.findFirst({
+        where: { name: { equals: ot.name, mode: "insensitive" } },
+      });
+
+      const otData = {
+        name: ot.name,
+        nameAr: ot.nameAr || null,
+        description: ot.description || null,
+        descriptionAr: ot.descriptionAr || null,
+        isActive: toBool(ot.isActive, true),
+        branches: { set: targetBranchIds.map((id) => ({ id })) },
+      };
+
+      if (!existingOt) {
+        existingOt = await tenantDb.customOrderType.create({
+          data: {
+            name: ot.name,
+            nameAr: ot.nameAr || null,
+            description: ot.description || null,
+            descriptionAr: ot.descriptionAr || null,
+            isActive: toBool(ot.isActive, true),
+            branches: { connect: targetBranchIds.map((id) => ({ id })) },
+          },
+        });
+      } else {
+        existingOt = await tenantDb.customOrderType.update({
+          where: { id: existingOt.id },
+          data: otData,
+        });
+      }
+      orderTypeMap.set(existingOt.name.toLowerCase().trim(), existingOt);
+    }
+
+    // Include any pre-existing CustomOrderTypes in orderTypeMap
+    const existingOts = await tenantDb.customOrderType.findMany();
+    for (const ot of existingOts) {
+      const k = ot.name.toLowerCase().trim();
+      if (!orderTypeMap.has(k)) orderTypeMap.set(k, ot);
+    }
+
     // 2c. Staff
     const tStaff = staff.filter((s) => s.tenantSlug === slug);
+    const staffByEmail = new Map();
     for (const s of tStaff) {
       const branch = s.branchName ? branchMap.get(s.branchName) : null;
       const hashedPassword = s.password ? await bcrypt.hash(s.password, 10) : null;
       const avatarUrl = await resolveAndUploadImage(s.avatarUrl, "avatars");
+      const bufferTime = toNum(s.bufferTime, 0);
 
-      const existingUser = s.email
+      let userRecord = s.email
         ? await tenantDb.user.findUnique({ where: { email: s.email } })
         : s.phone
         ? await tenantDb.user.findUnique({ where: { phone: s.phone } })
         : null;
 
-      if (!existingUser) {
-        await tenantDb.user.create({
+      if (!userRecord) {
+        userRecord = await tenantDb.user.create({
           data: {
             name: s.name,
             nameAr: s.nameAr || null,
@@ -475,11 +542,29 @@ async function run() {
             password: hashedPassword,
             pinCode: s.pinCode || null,
             role: s.role || "CASHIER",
+            bufferTime,
             avatarUrl,
             isActive: toBool(s.isActive, true),
             branchId: branch ? branch.id : null,
           },
         });
+      } else {
+        userRecord = await tenantDb.user.update({
+          where: { id: userRecord.id },
+          data: {
+            name: s.name || userRecord.name,
+            nameAr: s.nameAr || userRecord.nameAr,
+            designationAr: s.designationAr || userRecord.designationAr,
+            pinCode: s.pinCode || userRecord.pinCode,
+            role: s.role || userRecord.role,
+            bufferTime,
+            avatarUrl: avatarUrl || userRecord.avatarUrl,
+            branchId: branch ? branch.id : userRecord.branchId,
+          },
+        });
+      }
+      if (userRecord.email) {
+        staffByEmail.set(userRecord.email.toLowerCase().trim(), { user: userRecord, row: s });
       }
     }
 
@@ -514,6 +599,7 @@ async function run() {
     // 2e. Menu Items
     const tItems = menuItems.filter((i) => i.tenantSlug === slug);
     const allBranchIds = [...branchMap.values()].map((b) => b.id);
+    const itemMap = new Map();
     for (const item of tItems) {
       const cat = catMap.get(item.categoryName);
       if (!cat) {
@@ -545,6 +631,18 @@ async function run() {
         where: { name: item.name, categoryId: cat.id },
       });
 
+      let targetOrderTypeIds = [];
+      if (item.orderTypeNames) {
+        if (item.orderTypeNames.trim().toUpperCase() === "ALL") {
+          targetOrderTypeIds = [...orderTypeMap.values()].map((o) => o.id);
+        } else {
+          targetOrderTypeIds = item.orderTypeNames
+            .split(",")
+            .map((n) => orderTypeMap.get(n.trim().toLowerCase())?.id)
+            .filter(Boolean);
+        }
+      }
+
       const itemPayload = {
         name: item.name,
         nameAr: item.nameAr || null,
@@ -558,13 +656,98 @@ async function run() {
         modifiers,
         branchId: targetBranchIds[0] || null,
         branchIds: targetBranchIds,
+        customOrderTypeIds: targetOrderTypeIds,
         categoryId: cat.id,
       };
 
+      let savedItem;
       if (!existingItem) {
-        await tenantDb.menuItem.create({ data: itemPayload });
+        savedItem = await tenantDb.menuItem.create({ data: itemPayload });
       } else {
-        await tenantDb.menuItem.update({ where: { id: existingItem.id }, data: itemPayload });
+        savedItem = await tenantDb.menuItem.update({ where: { id: existingItem.id }, data: itemPayload });
+      }
+      itemMap.set(savedItem.name.toLowerCase().trim(), savedItem);
+    }
+
+    // Ensure itemMap also includes any existing MenuItems in tenantDb
+    const allTenantItems = await tenantDb.menuItem.findMany({ select: { id: true, name: true } });
+    for (const mi of allTenantItems) {
+      const k = mi.name.toLowerCase().trim();
+      if (!itemMap.has(k)) itemMap.set(k, mi);
+    }
+
+    // 2e-2. Staff Specialties & Schedules (with bufferTime & breaks)
+    const DAY_NAME_MAP = {
+      sun: 0, sunday: 0,
+      mon: 1, monday: 1,
+      tue: 2, tuesday: 2,
+      wed: 3, wednesday: 3,
+      thu: 4, thursday: 4,
+      fri: 5, friday: 5,
+      sat: 6, saturday: 6,
+    };
+    const parseDaysOfWeek = (raw) => {
+      const s = unwrapCell(raw);
+      if (!s) return [];
+      return s
+        .split(",")
+        .map((part) => {
+          const clean = part.trim().toLowerCase();
+          if (/^[0-6]$/.test(clean)) return Number(clean);
+          return DAY_NAME_MAP[clean] ?? null;
+        })
+        .filter((d) => d !== null);
+    };
+
+    for (const { user: staffUser, row: sRow } of staffByEmail.values()) {
+      if (sRow.specialtyItemNames) {
+        const specResolved =
+          sRow.specialtyItemNames.trim().toUpperCase() === "ALL"
+            ? [...itemMap.values()]
+            : sRow.specialtyItemNames
+                .split(",")
+                .map((n) => itemMap.get(n.trim().toLowerCase()))
+                .filter(Boolean);
+        if (specResolved.length > 0) {
+          await tenantDb.user.update({
+            where: { id: staffUser.id },
+            data: { specialties: { set: specResolved.map((i) => ({ id: i.id })) } },
+          });
+        }
+      }
+    }
+
+    const tSchedules = staffSchedules.filter((sc) => sc.tenantSlug === slug);
+    const schedulesByUserId = new Map();
+    for (const sc of tSchedules) {
+      const emailKey = (sc.staffEmail || "").toLowerCase().trim();
+      let staffEntry = staffByEmail.get(emailKey)?.user;
+      if (!staffEntry && emailKey) {
+        staffEntry = await tenantDb.user.findUnique({ where: { email: emailKey } });
+      }
+      if (!staffEntry) {
+        console.warn(`  [StaffSchedule Skipped] Staff "${sc.staffEmail}" not found`);
+        continue;
+      }
+      const days = parseDaysOfWeek(sc.dayOfWeek);
+      if (!schedulesByUserId.has(staffEntry.id)) schedulesByUserId.set(staffEntry.id, []);
+      for (const dayOfWeek of days) {
+        schedulesByUserId.get(staffEntry.id).push({
+          userId: staffEntry.id,
+          dayOfWeek,
+          startTime: sc.startTime || "09:00",
+          endTime: sc.endTime || "17:00",
+          breakStartTime: sc.breakStartTime || null,
+          breakEndTime: sc.breakEndTime || null,
+          bufferTime: sc.bufferTime !== "" ? toNum(sc.bufferTime, staffEntry.bufferTime || 0) : (staffEntry.bufferTime || 0),
+        });
+      }
+    }
+
+    for (const [userId, schedRows] of schedulesByUserId.entries()) {
+      await tenantDb.staffSchedule.deleteMany({ where: { userId } });
+      if (schedRows.length > 0) {
+        await tenantDb.staffSchedule.createMany({ data: schedRows, skipDuplicates: true });
       }
     }
 
@@ -636,6 +819,129 @@ async function run() {
           },
         });
       }
+    }
+
+    // 2j. Loyalty Config (Points, Tiers & Associated Menu Items) & Stamp Programs
+    const resolveItemNamesList = (rawNames) => {
+      const s = unwrapCell(rawNames);
+      if (!s) return { ids: [], names: [] };
+      if (s.toUpperCase() === "ALL") {
+        const all = [...itemMap.values()];
+        return { ids: all.map((i) => i.id), names: all.map((i) => i.name) };
+      }
+      const matched = s
+        .split(",")
+        .map((n) => itemMap.get(n.trim().toLowerCase()))
+        .filter(Boolean);
+      return { ids: matched.map((i) => i.id), names: matched.map((i) => i.name) };
+    };
+
+    const lc = loyaltyConfigs.find((x) => x.tenantSlug === slug);
+    const tTiers = loyaltyTiersRows.filter((x) => x.tenantSlug === slug);
+    const tStamps = stampProgramRows.filter((x) => x.tenantSlug === slug);
+
+    const tenantLoyaltyUpdate = {};
+
+    if (lc) {
+      const earnResolved = resolveItemNamesList(lc.earnEligibleItemNames);
+      const itemPointsMap = {};
+      if (lc.itemPointsRules) {
+        const rulesStr = lc.itemPointsRules.trim();
+        if (rulesStr.startsWith("{")) {
+          try {
+            const parsed = JSON.parse(rulesStr);
+            for (const [k, v] of Object.entries(parsed)) {
+              const found = itemMap.get(k.toLowerCase().trim());
+              if (found) itemPointsMap[found.id] = Number(v) || 0;
+            }
+          } catch {}
+        } else {
+          for (const pair of rulesStr.split(",")) {
+            const idx = pair.lastIndexOf(":");
+            if (idx === -1) continue;
+            const iName = pair.slice(0, idx).trim().toLowerCase();
+            const pts = Number(pair.slice(idx + 1).trim());
+            const found = itemMap.get(iName);
+            if (found && Number.isFinite(pts)) {
+              itemPointsMap[found.id] = pts;
+            }
+          }
+        }
+      }
+
+      Object.assign(tenantLoyaltyUpdate, {
+        subLoyalty: toBool(lc.subLoyalty, true),
+        loyaltyEnabled: toBool(lc.loyaltyEnabled, true),
+        loyaltyAddPoints: toBool(lc.loyaltyAddPoints, true),
+        loyaltyRedeemPoints: toBool(lc.loyaltyRedeemPoints, true),
+        loyaltyEarnMode: lc.loyaltyEarnMode || "spend",
+        loyaltyEarnRate: toNum(lc.loyaltyEarnRate, 1.0),
+        loyaltyRedeemRate: toNum(lc.loyaltyRedeemRate, 100.0),
+        loyaltyEligibleItemIds: earnResolved.ids,
+        loyaltyEligibleItemNames: earnResolved.names,
+        loyaltyItemPoints: itemPointsMap,
+      });
+
+      const redeemResolved = resolveItemNamesList(lc.redeemEligibleItemNames);
+      await mainPrisma
+        .$executeRawUnsafe(
+          `UPDATE "Tenant" SET "loyaltyRedeemEligibleItemIds" = $1::jsonb, "loyaltyRedeemEligibleItemNames" = $2::jsonb WHERE id = $3`,
+          JSON.stringify(redeemResolved.ids),
+          JSON.stringify(redeemResolved.names),
+          tenant.id
+        )
+        .catch(() => null);
+    }
+
+    if (tTiers.length > 0) {
+      tenantLoyaltyUpdate.loyaltyTiers = tTiers
+        .map((tr, idx) => ({
+          id: tr.id || tr.name.toLowerCase().replace(/\s+/g, "_"),
+          name: tr.name,
+          level: toNum(tr.level, idx + 1),
+          icon: tr.icon || "⭐",
+          minOrders: toNum(tr.minOrders, 0),
+          minPurchaseValue: toNum(tr.minPurchaseValue, 0),
+          dailyCap: tr.dailyCap === "" ? null : toNum(tr.dailyCap, 0),
+          dailyCapType: tr.dailyCapType || "capped",
+          status: tr.status || "active",
+        }))
+        .sort((a, b) => a.level - b.level);
+    }
+
+    if (tStamps.length > 0) {
+      const subStampsFlag = tStamps.some((sp) => toBool(sp.subStamps, true));
+      tenantLoyaltyUpdate.subStamps = subStampsFlag;
+      tenantLoyaltyUpdate.stampPrograms = tStamps.map((sp, idx) => {
+        const stampEligible = resolveItemNamesList(sp.eligibleItemNames);
+        const rewardItem = sp.rewardItemName
+          ? itemMap.get(sp.rewardItemName.toLowerCase().trim())
+          : null;
+        return {
+          id: `stamp_${slug}_${idx + 1}`,
+          enabled: toBool(sp.enabled, true),
+          nameEn: sp.nameEn || "Stamp Card",
+          nameAr: sp.nameAr || "",
+          requiredStamps: toNum(sp.requiredStamps, 6),
+          rewardTextEn: sp.rewardTextEn || "Free Reward",
+          rewardTextAr: sp.rewardTextAr || "",
+          cardBgColor: sp.cardBgColor || "#7F1D1D",
+          cardTextColor: sp.cardTextColor || "#FFFFFF",
+          eligibleItemIds: stampEligible.ids,
+          eligibleItemNames: stampEligible.names,
+          rewardItemId: rewardItem ? rewardItem.id : null,
+          rewardItemName: rewardItem ? rewardItem.name : sp.rewardItemName || "",
+          expiryDays: toNum(sp.expiryDays, 30),
+          updatedAt: new Date().toISOString(),
+        };
+      });
+    }
+
+    if (Object.keys(tenantLoyaltyUpdate).length > 0) {
+      await mainPrisma.tenant.update({
+        where: { id: tenant.id },
+        data: tenantLoyaltyUpdate,
+      });
     }
 
     console.log(`  Done seeding ${t.name}: ${branchMap.size} branches, ${tStaff.length} staff, ${tItems.length} menu items.`);

@@ -66,9 +66,19 @@ async function generateTemplate() {
         notes: "Links via tenantSlug (and optional locationGroupName). Required: tenantSlug, name, coverImageUrl (or uses tenant branchCoverUrl).",
       },
       {
+        sheet: "OrderTypes",
+        purpose: "Order / service types per tenant (Dine In, Takeaway, Delivery, Scheduled, etc.)",
+        notes: "Links via tenantSlug. branchNames: ALL or comma-separated branch names. Also linkable from MenuItems.orderTypeNames.",
+      },
+      {
         sheet: "Staff",
-        purpose: "Staff users & managers per branch",
-        notes: "Valid roles: BRAND_MANAGER, BRANCH_MANAGER, CASHIER, WAITER, KITCHEN, WAREHOUSE_MANAGER, CUSTOM. Paste avatarUrl if desired.",
+        purpose: "Staff users, managers, buffer time & assigned specialties per branch",
+        notes: "Valid roles: BRAND_MANAGER, BRANCH_MANAGER, CASHIER, WAITER, KITCHEN, WAREHOUSE_MANAGER, CUSTOM. bufferTime in minutes. specialtyItemNames: comma-separated MenuItem names or ALL.",
+      },
+      {
+        sheet: "StaffSchedules",
+        purpose: "Weekly working hours, break times & buffer time per staff member",
+        notes: "Links via tenantSlug + staffEmail. dayOfWeek: 0=Sun..6=Sat (or comma-separated like 0,1,2,3,4 or Sun,Mon,Tue). startTime/endTime in HH:mm (e.g. 09:00, 17:00).",
       },
       {
         sheet: "MenuCategories",
@@ -99,6 +109,21 @@ async function generateTemplate() {
         sheet: "QrTables",
         purpose: "QR Tables / Spa Rooms per branch",
         notes: "qrCode is auto-generated if left blank. status defaults to 'free'.",
+      },
+      {
+        sheet: "LoyaltyConfig",
+        purpose: "Points loyalty settings & associated menu items per tenant",
+        notes: "Set loyaltyEarnMode ('spend' or 'item'), earnRate, redeemRate, earnEligibleItemNames (ALL or comma-separated item names), redeemEligibleItemNames, and itemPointsRules (e.g. Item A:25, Item B:10).",
+      },
+      {
+        sheet: "LoyaltyTiers",
+        purpose: "Optional custom tier thresholds & daily redemption caps per tenant",
+        notes: "Links via tenantSlug. If omitted for a tenant, default Starter/Bronze/Silver/Gold/Platinum tiers are used.",
+      },
+      {
+        sheet: "StampPrograms",
+        purpose: "Stamp card settings, reward messages & associated menu items per tenant",
+        notes: "Links via tenantSlug. Configure requiredStamps, rewardTextEn/rewardTextAr messages, card colors, eligibleItemNames (ALL or comma-separated), and rewardItemName.",
       },
       {
         sheet: "IMAGE URLS",
@@ -324,6 +349,8 @@ async function generateTemplate() {
       { header: "password", key: "password", width: 16 },
       { header: "pinCode", key: "pinCode", width: 10 },
       { header: "role", key: "role", width: 18 },
+      { header: "bufferTime", key: "bufferTime", width: 12 },
+      { header: "specialtyItemNames", key: "specialtyItemNames", width: 36 },
       { header: "avatarUrl", key: "avatarUrl", width: 42 },
       { header: "isActive", key: "isActive", width: 10 },
     ],
@@ -339,6 +366,8 @@ async function generateTemplate() {
         password: "StaffPassword123!",
         pinCode: "1111",
         role: "BRANCH_MANAGER",
+        bufferTime: 0,
+        specialtyItemNames: "",
         avatarUrl: "",
         isActive: true,
       },
@@ -353,6 +382,8 @@ async function generateTemplate() {
         password: "StaffPassword123!",
         pinCode: "2222",
         role: "CASHIER",
+        bufferTime: 0,
+        specialtyItemNames: "",
         avatarUrl: "",
         isActive: true,
       },
@@ -367,6 +398,8 @@ async function generateTemplate() {
         password: "StaffPassword123!",
         pinCode: "3333",
         role: "CASHIER",
+        bufferTime: 0,
+        specialtyItemNames: "",
         avatarUrl: "",
         isActive: true,
       },
@@ -381,6 +414,8 @@ async function generateTemplate() {
         password: "StaffPassword123!",
         pinCode: "1234",
         role: "BRANCH_MANAGER",
+        bufferTime: 10,
+        specialtyItemNames: "HydraGlow Facial",
         avatarUrl: "",
         isActive: true,
       },
@@ -395,9 +430,80 @@ async function generateTemplate() {
         password: "StaffPassword123!",
         pinCode: "4321",
         role: "WAITER",
+        bufferTime: 15,
+        specialtyItemNames: "Deep Tissue Massage (60m), HydraGlow Facial",
         avatarUrl: "",
         isActive: true,
       },
+    ]
+  );
+
+  // 4b. StaffSchedules
+  addSheet(
+    "StaffSchedules",
+    [
+      { header: "tenantSlug", key: "tenantSlug", width: 20 },
+      { header: "staffEmail", key: "staffEmail", width: 28 },
+      { header: "dayOfWeek", key: "dayOfWeek", width: 18 },
+      { header: "startTime", key: "startTime", width: 12 },
+      { header: "endTime", key: "endTime", width: 12 },
+      { header: "breakStartTime", key: "breakStartTime", width: 15 },
+      { header: "breakEndTime", key: "breakEndTime", width: 15 },
+      { header: "bufferTime", key: "bufferTime", width: 12 },
+    ],
+    [
+      {
+        tenantSlug: "al-nakheel-grill",
+        staffEmail: "omar@alnakheel.demo",
+        dayOfWeek: "0,1,2,3,4",
+        startTime: "12:00",
+        endTime: "20:00",
+        breakStartTime: "16:00",
+        breakEndTime: "16:30",
+        bufferTime: 0,
+      },
+      {
+        tenantSlug: "serenity-spa",
+        staffEmail: "lina@serenityspa.demo",
+        dayOfWeek: "0,1,2,3,4",
+        startTime: "10:00",
+        endTime: "18:00",
+        breakStartTime: "13:30",
+        breakEndTime: "14:30",
+        bufferTime: 10,
+      },
+      {
+        tenantSlug: "serenity-spa",
+        staffEmail: "sara@serenityspa.demo",
+        dayOfWeek: "0,1,2,3,4,6",
+        startTime: "11:00",
+        endTime: "21:00",
+        breakStartTime: "15:00",
+        breakEndTime: "16:00",
+        bufferTime: 15,
+      },
+    ]
+  );
+
+  // 4c. OrderTypes
+  addSheet(
+    "OrderTypes",
+    [
+      { header: "tenantSlug", key: "tenantSlug", width: 20 },
+      { header: "name", key: "name", width: 20 },
+      { header: "nameAr", key: "nameAr", width: 20 },
+      { header: "description", key: "description", width: 32 },
+      { header: "descriptionAr", key: "descriptionAr", width: 32 },
+      { header: "isActive", key: "isActive", width: 10 },
+      { header: "branchNames", key: "branchNames", width: 26 },
+    ],
+    [
+      { tenantSlug: "al-nakheel-grill", name: "Dine In", nameAr: "تناول في المطعم", description: "Order and dine at your table", descriptionAr: "اطلب وتناول الطعام في المطعم", isActive: true, branchNames: "ALL" },
+      { tenantSlug: "al-nakheel-grill", name: "Takeaway", nameAr: "سفري", description: "Pick up from counter", descriptionAr: "استلام من الكاونتر", isActive: true, branchNames: "ALL" },
+      { tenantSlug: "al-nakheel-grill", name: "Delivery", nameAr: "توصيل", description: "Delivered to your address", descriptionAr: "توصيل إلى عنوانك", isActive: true, branchNames: "ALL" },
+      { tenantSlug: "al-nakheel-grill", name: "Deliver to Car", nameAr: "توصيل للسيارة", description: "Curbside delivery to your car", descriptionAr: "توصيل إلى سيارتك", isActive: true, branchNames: "Olaya Flagship" },
+      { tenantSlug: "serenity-spa", name: "Scheduled", nameAr: "حجز موعد", description: "Book a scheduled spa session", descriptionAr: "حجز جلسة سبا بموعد مسبق", isActive: true, branchNames: "ALL" },
+      { tenantSlug: "serenity-spa", name: "In-Spa", nameAr: "في السبا", description: "Walk-in spa service", descriptionAr: "خدمة مباشرة في السبا", isActive: true, branchNames: "ALL" },
     ]
   );
 
@@ -457,6 +563,7 @@ async function generateTemplate() {
       { header: "tenantSlug", key: "tenantSlug", width: 20 },
       { header: "categoryName", key: "categoryName", width: 20 },
       { header: "branchNames", key: "branchNames", width: 26 },
+      { header: "orderTypeNames", key: "orderTypeNames", width: 28 },
       { header: "name", key: "name", width: 24 },
       { header: "nameAr", key: "nameAr", width: 24 },
       { header: "description", key: "description", width: 38 },
@@ -473,6 +580,7 @@ async function generateTemplate() {
         tenantSlug: "al-nakheel-grill",
         categoryName: "Signature Grills",
         branchNames: "ALL",
+        orderTypeNames: "Dine In, Takeaway, Delivery",
         name: "Mixed Grill Platter",
         nameAr: "طبق مشويات مشكل",
         description: "Lamb kebab, shish tawook, beef tikka with grilled veggies & garlic sauce.",
@@ -488,6 +596,7 @@ async function generateTemplate() {
         tenantSlug: "al-nakheel-grill",
         categoryName: "Cold Appetizers",
         branchNames: "ALL",
+        orderTypeNames: "ALL",
         name: "Creamy Hummus",
         nameAr: "حمص بالطحينة",
         description: "Classic Levantine hummus topped with extra virgin olive oil.",
@@ -503,6 +612,7 @@ async function generateTemplate() {
         tenantSlug: "al-nakheel-grill",
         categoryName: "Fresh Drinks",
         branchNames: "Olaya Flagship",
+        orderTypeNames: "Dine In, Takeaway",
         name: "Mint Lemonade",
         nameAr: "ليمون بالنعناع",
         description: "Freshly squeezed lemon blended with garden mint.",
@@ -518,6 +628,7 @@ async function generateTemplate() {
         tenantSlug: "serenity-spa",
         categoryName: "Massage Therapy",
         branchNames: "ALL",
+        orderTypeNames: "Scheduled, In-Spa",
         name: "Deep Tissue Massage (60m)",
         nameAr: "مساج الأنسجة العميقة (60 دقيقة)",
         description: "Targeted pressure massage to release chronic muscle tension.",
@@ -533,6 +644,7 @@ async function generateTemplate() {
         tenantSlug: "serenity-spa",
         categoryName: "Facial Treatments",
         branchNames: "ALL",
+        orderTypeNames: "Scheduled, In-Spa",
         name: "HydraGlow Facial",
         nameAr: "تنظيف البشرة هيدرا جلو",
         description: "Deep cleansing and hydrating facial for radiant skin.",
@@ -615,6 +727,128 @@ async function generateTemplate() {
       { tenantSlug: "al-nakheel-grill", branchName: "Tahlia Branch", label: "Table 1", labelAr: "طاولة 1", seats: 4, zone: "Terrace", zoneAr: "التراس", qrCode: "" },
       { tenantSlug: "serenity-spa", branchName: "Corniche Sanctuary", label: "Suite A", labelAr: "جناح أ", seats: 1, zone: "VIP Wing", zoneAr: "جناح كبار الشخصيات", qrCode: "" },
       { tenantSlug: "serenity-spa", branchName: "Corniche Sanctuary", label: "Suite B", labelAr: "جناح ب", seats: 2, zone: "Couples Wing", zoneAr: "جناح الأزواج", qrCode: "" },
+    ]
+  );
+
+  // 11. LoyaltyConfig (Points & Associated Menu Items)
+  addSheet(
+    "LoyaltyConfig",
+    [
+      { header: "tenantSlug", key: "tenantSlug", width: 20 },
+      { header: "subLoyalty", key: "subLoyalty", width: 12 },
+      { header: "loyaltyEnabled", key: "loyaltyEnabled", width: 14 },
+      { header: "loyaltyAddPoints", key: "loyaltyAddPoints", width: 16 },
+      { header: "loyaltyRedeemPoints", key: "loyaltyRedeemPoints", width: 18 },
+      { header: "loyaltyEarnMode", key: "loyaltyEarnMode", width: 16 },
+      { header: "loyaltyEarnRate", key: "loyaltyEarnRate", width: 15 },
+      { header: "loyaltyRedeemRate", key: "loyaltyRedeemRate", width: 17 },
+      { header: "earnEligibleItemNames", key: "earnEligibleItemNames", width: 38 },
+      { header: "redeemEligibleItemNames", key: "redeemEligibleItemNames", width: 38 },
+      { header: "itemPointsRules", key: "itemPointsRules", width: 42 },
+    ],
+    [
+      {
+        tenantSlug: "al-nakheel-grill",
+        subLoyalty: true,
+        loyaltyEnabled: true,
+        loyaltyAddPoints: true,
+        loyaltyRedeemPoints: true,
+        loyaltyEarnMode: "spend",
+        loyaltyEarnRate: 2,
+        loyaltyRedeemRate: 100,
+        earnEligibleItemNames: "ALL",
+        redeemEligibleItemNames: "Mixed Grill Platter, Creamy Hummus, Mint Lemonade",
+        itemPointsRules: "Mixed Grill Platter:50, Creamy Hummus:15, Mint Lemonade:10",
+      },
+      {
+        tenantSlug: "serenity-spa",
+        subLoyalty: true,
+        loyaltyEnabled: true,
+        loyaltyAddPoints: true,
+        loyaltyRedeemPoints: true,
+        loyaltyEarnMode: "item",
+        loyaltyEarnRate: 1,
+        loyaltyRedeemRate: 50,
+        earnEligibleItemNames: "Deep Tissue Massage (60m), HydraGlow Facial",
+        redeemEligibleItemNames: "HydraGlow Facial",
+        itemPointsRules: "Deep Tissue Massage (60m):120, HydraGlow Facial:100",
+      },
+    ]
+  );
+
+  // 12. LoyaltyTiers
+  addSheet(
+    "LoyaltyTiers",
+    [
+      { header: "tenantSlug", key: "tenantSlug", width: 20 },
+      { header: "id", key: "id", width: 14 },
+      { header: "name", key: "name", width: 14 },
+      { header: "level", key: "level", width: 8 },
+      { header: "icon", key: "icon", width: 8 },
+      { header: "minOrders", key: "minOrders", width: 12 },
+      { header: "minPurchaseValue", key: "minPurchaseValue", width: 16 },
+      { header: "dailyCap", key: "dailyCap", width: 12 },
+      { header: "dailyCapType", key: "dailyCapType", width: 14 },
+      { header: "status", key: "status", width: 10 },
+    ],
+    [
+      { tenantSlug: "al-nakheel-grill", id: "starter", name: "Starter", level: 1, icon: "⭐", minOrders: 0, minPurchaseValue: 0, dailyCap: 0, dailyCapType: "blocked", status: "active" },
+      { tenantSlug: "al-nakheel-grill", id: "bronze", name: "Bronze", level: 2, icon: "🥉", minOrders: 5, minPurchaseValue: 100, dailyCap: 150, dailyCapType: "capped", status: "active" },
+      { tenantSlug: "al-nakheel-grill", id: "silver", name: "Silver", level: 3, icon: "🥈", minOrders: 15, minPurchaseValue: 400, dailyCap: 350, dailyCapType: "capped", status: "active" },
+      { tenantSlug: "al-nakheel-grill", id: "gold", name: "Gold", level: 4, icon: "🥇", minOrders: 30, minPurchaseValue: 800, dailyCap: 600, dailyCapType: "capped", status: "active" },
+      { tenantSlug: "al-nakheel-grill", id: "platinum", name: "Platinum", level: 5, icon: "💎", minOrders: 50, minPurchaseValue: 1500, dailyCap: "", dailyCapType: "unlimited", status: "active" },
+    ]
+  );
+
+  // 13. StampPrograms (Stamps, Messages & Associated Menu Items)
+  addSheet(
+    "StampPrograms",
+    [
+      { header: "tenantSlug", key: "tenantSlug", width: 20 },
+      { header: "subStamps", key: "subStamps", width: 12 },
+      { header: "enabled", key: "enabled", width: 10 },
+      { header: "nameEn", key: "nameEn", width: 24 },
+      { header: "nameAr", key: "nameAr", width: 24 },
+      { header: "requiredStamps", key: "requiredStamps", width: 15 },
+      { header: "rewardTextEn", key: "rewardTextEn", width: 34 },
+      { header: "rewardTextAr", key: "rewardTextAr", width: 34 },
+      { header: "cardBgColor", key: "cardBgColor", width: 14 },
+      { header: "cardTextColor", key: "cardTextColor", width: 14 },
+      { header: "eligibleItemNames", key: "eligibleItemNames", width: 36 },
+      { header: "rewardItemName", key: "rewardItemName", width: 26 },
+      { header: "expiryDays", key: "expiryDays", width: 12 },
+    ],
+    [
+      {
+        tenantSlug: "al-nakheel-grill",
+        subStamps: true,
+        enabled: true,
+        nameEn: "Drink & Grill Stamp Card",
+        nameAr: "بطاقة أختام المشروبات والمشويات",
+        requiredStamps: 6,
+        rewardTextEn: "Free Mint Lemonade on your 6th stamp!",
+        rewardTextAr: "ليمون بالنعناع مجاني عند الختم السادس!",
+        cardBgColor: "#7F1D1D",
+        cardTextColor: "#FFFFFF",
+        eligibleItemNames: "Mixed Grill Platter, Mint Lemonade",
+        rewardItemName: "Mint Lemonade",
+        expiryDays: 30,
+      },
+      {
+        tenantSlug: "serenity-spa",
+        subStamps: true,
+        enabled: true,
+        nameEn: "Spa Wellness Card",
+        nameAr: "بطاقة أختام السبا",
+        requiredStamps: 5,
+        rewardTextEn: "Complimentary HydraGlow Facial on 5th visit!",
+        rewardTextAr: "جلسة هيدرا جلو مجانية في الزيارة الخامسة!",
+        cardBgColor: "#134E4A",
+        cardTextColor: "#FFFFFF",
+        eligibleItemNames: "Deep Tissue Massage (60m), HydraGlow Facial",
+        rewardItemName: "HydraGlow Facial",
+        expiryDays: 60,
+      },
     ]
   );
 
