@@ -9,8 +9,8 @@ const bcrypt = require("bcryptjs");
 const { Client } = require("pg");
 const ExcelJS = require("exceljs");
 
+const { PrismaClient: TenantPrismaClient } = require("@prisma/client-tenant");
 const mainPrisma = require("../src/config/prisma");
-const { getTenantClient } = require("../src/config/tenantManager");
 
 // ─── CLI Args ───────────────────────────────────────────────────────────────
 const args = process.argv.slice(2);
@@ -356,11 +356,16 @@ async function run() {
       )
       .catch(() => null);
 
-    const tenantDb = getTenantClient(tenantDbUrl);
+    const sep = tenantDbUrl.includes("?") ? "&" : "?";
+    const tenantDb = new TenantPrismaClient({
+      datasources: { db: { url: `${tenantDbUrl}${sep}connection_limit=2` } },
+    });
+    try {
 
-    // Seed default order types if empty
+    // Seed default order types only if empty AND not provided in OrderTypes sheet
+    const hasExcelOrderTypes = orderTypes.some((ot) => ot.tenantSlug === slug);
     const otCount = await tenantDb.customOrderType.count();
-    if (otCount === 0) {
+    if (otCount === 0 && !hasExcelOrderTypes) {
       await tenantDb.customOrderType.createMany({
         data: [
           { name: "Dine In", isActive: true },
@@ -945,6 +950,9 @@ async function run() {
     }
 
     console.log(`  Done seeding ${t.name}: ${branchMap.size} branches, ${tStaff.length} staff, ${tItems.length} menu items.`);
+    } finally {
+      await tenantDb.$disconnect().catch(() => {});
+    }
   }
 
   console.log("\nAll demo tenants seeded successfully!");

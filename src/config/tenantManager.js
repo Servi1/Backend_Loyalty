@@ -9,21 +9,43 @@ const tenantClients = new Map();
  * @param {string} dbUrl - The PostgreSQL connection string for the tenant DB.
  * @returns {PrismaClient} - The PrismaClient connected to the tenant DB.
  */
+const MAX_CACHED_CLIENTS = Number(process.env.TENANT_MAX_CACHED_CLIENTS || 25);
+const DEFAULT_CONNECTION_LIMIT = Number(process.env.TENANT_CONNECTION_LIMIT || 2);
+
+const withConnectionLimit = (dbUrl) => {
+  if (/connection_limit=/i.test(dbUrl)) return dbUrl;
+  const sep = dbUrl.includes("?") ? "&" : "?";
+  return `${dbUrl}${sep}connection_limit=${DEFAULT_CONNECTION_LIMIT}&pool_timeout=15`;
+};
+
 const getTenantClient = (dbUrl) => {
   if (!dbUrl) {
     throw new Error("A database URL is required to get a tenant client");
   }
 
-  // Check if we already have an active client for this URL
+  // Check if we already have an active client for this URL (refresh LRU order)
   if (tenantClients.has(dbUrl)) {
-    return tenantClients.get(dbUrl);
+    const existing = tenantClients.get(dbUrl);
+    tenantClients.delete(dbUrl);
+    tenantClients.set(dbUrl, existing);
+    return existing;
+  }
+
+  // Evict least-recently-used client if cache exceeds cap to prevent Postgres P2037
+  if (tenantClients.size >= MAX_CACHED_CLIENTS) {
+    const oldestKey = tenantClients.keys().next().value;
+    const oldestClient = tenantClients.get(oldestKey);
+    tenantClients.delete(oldestKey);
+    if (oldestClient && typeof oldestClient.$disconnect === "function") {
+      oldestClient.$disconnect().catch(() => {});
+    }
   }
 
   // If not, instantiate a new client pointing to the specific tenant DB
   const client = new PrismaClient({
     datasources: {
       db: {
-        url: dbUrl,
+        url: withConnectionLimit(dbUrl),
       },
     },
   });
