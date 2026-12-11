@@ -17,9 +17,11 @@ jobs:
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           port: 22
           script: |
+            set -e
             cd ~/servi/Backend_Loyalty
-            git pull origin main
-            npm install --omit=dev
+            git fetch origin main
+            git reset --hard origin/main
+            npm ci --omit=dev
             npm run prisma:generate
             node scripts/migrate-db-credentials.js
             npx prisma db push --schema=prisma/schema.main.prisma --accept-data-loss
