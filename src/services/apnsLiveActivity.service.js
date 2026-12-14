@@ -45,8 +45,15 @@ const API_STEPS = {
 };
 
 function getPrivateKey() {
-  if (process.env.APNS_KEY_CONTENT) {
-    return process.env.APNS_KEY_CONTENT.replace(/\\n/g, "\n");
+  const rawP8 = process.env.APNS_KEY_P8 || process.env.APNS_KEY_CONTENT;
+  if (rawP8) {
+    if (rawP8.includes("BEGIN PRIVATE KEY")) {
+      return rawP8.replace(/\\n/g, "\n");
+    }
+    if (fs.existsSync(rawP8)) {
+      return fs.readFileSync(rawP8, "utf8");
+    }
+    return Buffer.from(rawP8, "base64").toString("utf8");
   }
   if (process.env.APNS_KEY_BASE64) {
     return Buffer.from(process.env.APNS_KEY_BASE64, "base64").toString("utf8");
@@ -122,8 +129,14 @@ async function sendOrderUpdate(order) {
     return { sent: false, reason: "apns_not_configured" };
   }
 
-  const bundleId = process.env.APNS_BUNDLE_ID || "POINT.SERVI.APP";
-  const isProd = process.env.APNS_PRODUCTION !== "false";
+  const configuredBundle = process.env.APNS_BUNDLE_ID;
+  const bundleId =
+    process.env.APNS_LIVE_ACTIVITY_BUNDLE_ID ||
+    (configuredBundle && !configuredBundle.endsWith(".Clip") ? configuredBundle : "POINT.SERVI.APP");
+  const isProd =
+    process.env.APNS_SANDBOX !== undefined
+      ? process.env.APNS_SANDBOX !== "true"
+      : process.env.APNS_PRODUCTION !== "false";
   const host = isProd ? "https://api.push.apple.com" : "https://api.sandbox.push.apple.com";
 
   const upperStatus = (order.status || "").toUpperCase();
