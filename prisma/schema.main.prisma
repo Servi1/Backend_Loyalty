@@ -126,6 +126,7 @@ model Tenant {
   subBrandStory    Boolean          @default(false)
   subStamps        Boolean          @default(false)
   subLoyalty       Boolean          @default(false)
+  subCustomerNearStore Boolean      @default(false)
 
   priceAppServi    Float            @default(29.0)
   cycleAppServi    String           @default("monthly")
@@ -142,6 +143,9 @@ model Tenant {
   priceLoyalty     Float            @default(0.0)
   cycleLoyalty     String           @default("monthly")
   feeLoyalty       Float            @default(0.0)
+  priceCustomerNearStore Float      @default(0.0)
+  cycleCustomerNearStore String     @default("monthly")
+  feeCustomerNearStore Float        @default(0.0)
   pricePos         Float            @default(49.0)
   cyclePos         String           @default("monthly")
   feePos           Float            @default(0.0)
@@ -175,8 +179,10 @@ model Tenant {
   loyaltyRedeemRate    Float   @default(100.0)
   loyaltyTiers         Json?
   stampPrograms        Json?
-  loyaltyEligibleItemIds   Json?
-  loyaltyEligibleItemNames Json?
+  loyaltyEligibleItemIds         Json?
+  loyaltyEligibleItemNames       Json?
+  loyaltyRedeemEligibleItemIds   Json?
+  loyaltyRedeemEligibleItemNames Json?
   loyaltyItemPoints        Json?
   isActive             Boolean          @default(true)
   subscriptionPaused   Boolean          @default(false)
@@ -264,6 +270,12 @@ model AppUser {
   paymentMethods Json?    @default("[]")
   favoriteBrands Json?    @default("[]")
   fcmToken       String?
+  language       String   @default("en")
+  notifOrders    Boolean  @default(true)
+  notifRewards   Boolean  @default(true)
+  notifOffers    Boolean  @default(false)
+  notifNearby    Boolean  @default(false)
+  notifAccount   Boolean  @default(true)
   isDelete       Boolean  @default(false)
   isVerified     Boolean? @default(true)
   source         String?  @default("app")
@@ -675,4 +687,127 @@ model AppleWalletRegistration {
   @@unique([deviceLibraryIdentifier, passTypeIdentifier, serialNumber])
   @@index([passTypeIdentifier, serialNumber])
   @@index([deviceLibraryIdentifier, passTypeIdentifier])
+}
+
+// ─── Notifications Control Center & Scheduler ────────
+model NotificationSettings {
+  id                   String   @id @default("default")
+  quietFrom            String   @default("23:00")
+  quietTo              String   @default("09:00")
+  prayerPauseOn        Boolean  @default(false)
+  prayerPauseMin       Int      @default(20)
+  ordersIgnoreQuiet    Boolean  @default(true)
+  geofenceM            Int      @default(300)
+  dwellMin             Int      @default(3)
+  branchCooldownDays   Int      @default(7)
+  openOnly             Boolean  @default(true)
+  campaignCooldownDays Int      @default(2)
+  defaultsJson         Json?    @default("{\"orders\":true,\"rewards\":true,\"offers\":false,\"nearby\":false,\"account\":true}")
+  permissionMoment     String   @default("after_first_order")
+  inboxDays            Int      @default(30)
+  updatedAt            DateTime @updatedAt
+}
+
+model NotificationType {
+  code             String                @id
+  key              String                @unique
+  name             String
+  group            String
+  settingCategory  String                // "orders" | "rewards" | "offers" | "nearby" | "account"
+  builtBy          String                // "backend" | "app" | "brand"
+  status           String                @default("live") // "live" | "draft" | "coming_soon" | "off"
+  enabled          Boolean               @default(true)
+  opensScreen      String
+  priority         String                @default("normal") // "high" | "normal" | "silent"
+  allowedVariables Json?                 @default("[]")
+  template         NotificationTemplate?
+  rule             NotificationRule?
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
+}
+
+model NotificationTemplate {
+  id          String           @id @default(uuid())
+  typeCode    String           @unique
+  type        NotificationType @relation(fields: [typeCode], references: [code], onDelete: Cascade)
+  titleEn     String
+  bodyEn      String
+  titleAr     String
+  bodyAr      String
+  imageMode   String           @default("none")
+  imageUrl    String?
+  opensScreen String
+  priority    String           @default("normal")
+  updatedBy   String?
+  updatedAt   DateTime         @updatedAt
+}
+
+model NotificationRule {
+  id                 String           @id @default(uuid())
+  typeCode           String           @unique
+  type               NotificationType @relation(fields: [typeCode], references: [code], onDelete: Cascade)
+  triggerLabel       String
+  timingMode         String           @default("after") // "instant" | "after" | "before" | "at_time"
+  offsetValue        Int              @default(10)
+  offsetUnit         String           @default("minutes") // "minutes" | "hours" | "days"
+  sendTime           String?
+  reminders          Json?            @default("[]")
+  stopEvents         Json?            @default("[]")
+  conditions         Json?            @default("{}")
+  respectQuietHours  Boolean          @default(true)
+  saveToInbox        Boolean          @default(true)
+  skipIfLiveActivity Boolean          @default(false)
+  updatedAt          DateTime         @updatedAt
+}
+
+model ScheduledNotificationSend {
+  id          String   @id @default(uuid())
+  customerId  String
+  typeCode    String
+  entityType  String?
+  entityId    String?
+  payloadJson Json?
+  sendAt      DateTime
+  status      String   @default("pending") // "pending" | "sent" | "cancelled" | "skipped"
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([status, sendAt])
+  @@index([customerId, typeCode, status])
+}
+
+model NotificationLog {
+  id         String    @id @default(uuid())
+  customerId String?
+  typeCode   String?
+  sourceType String    @default("push") // "push" | "campaign" | "live_activity"
+  platform   String?
+  language   String?
+  title      String?
+  body       String?
+  sentAt     DateTime  @default(now())
+  result     String    // "sent" | "delivered" | "opened" | "held" | "skipped" | "failed"
+  failReason String?
+  openedAt   DateTime?
+  orderId    String?
+
+  @@index([customerId, sentAt])
+  @@index([typeCode, result])
+}
+
+model InAppInbox {
+  id          String   @id @default(uuid())
+  customerId  String
+  typeCode    String?
+  titleEn     String
+  bodyEn      String
+  titleAr     String
+  bodyAr      String
+  opensScreen String?
+  entityId    String?
+  isRead      Boolean  @default(false)
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+
+  @@index([customerId, expiresAt])
 }

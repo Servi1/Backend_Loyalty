@@ -52,7 +52,8 @@ async function generateMonthlyRecurringInvoices(targetDate = new Date()) {
       { flag: "subBranch", qtyKey: "branchLimit", priceKey: "priceBranch", label: "Branch Location", typeKey: "branch", isSlot: true, defaultPrice: 19.0 },
       { flag: "subBrandStory", priceKey: "priceBrandStory", label: "Brand Story Feature", typeKey: "brand_story", isSlot: false, defaultPrice: 0.0 },
       { flag: "subLoyalty", priceKey: "priceLoyalty", label: "Loyalty Points Program", typeKey: "loyalty", isSlot: false, defaultPrice: 0.0 },
-      { flag: "subStamps", priceKey: "priceStamps", label: "Digital Stamps Program", typeKey: "stamps", isSlot: false, defaultPrice: 0.0 }
+      { flag: "subStamps", priceKey: "priceStamps", label: "Digital Stamps Program", typeKey: "stamps", isSlot: false, defaultPrice: 0.0 },
+      { flag: "subCustomerNearStore", priceKey: "priceCustomerNearStore", label: "Customer Near Store", typeKey: "customer_near_store", isSlot: false, defaultPrice: 0.0 }
     ];
 
     const globalServices = [];

@@ -10,6 +10,7 @@ const ApiError = require("../../utils/ApiError");
 const crypto = require("crypto");
 const mainPrisma = require("../../config/prisma");
 const loyaltyService = require("../wallet/wallet.service");
+const notificationEngine = require("../../services/notificationEngine.service");
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -1659,6 +1660,8 @@ const enrichOrdersWithPointsEarned = async (ordersList, tenantMap = {}) => {
         pointsEarned = 0;
       }
     }
+
+    notificationEngine.cancelCartReminders(userId).catch(() => {});
 
     return {
       ...o,

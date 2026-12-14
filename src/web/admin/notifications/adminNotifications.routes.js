@@ -15,4 +15,12 @@ router.post("/schedule/:id/cancel", ctrl.cancelScheduled);
 router.post("/test-send", ctrl.sendTest);
 router.delete("/history/:id", ctrl.deleteHistory);
 
+// Control Center (Automated Rules, Settings, Logs)
+router.get("/types", ctrl.listTypes);
+router.patch("/types/:code/toggle", ctrl.toggleType);
+router.put("/types/:code", ctrl.updateTypeConfig);
+router.get("/settings", ctrl.getControlSettings);
+router.put("/settings", ctrl.updateControlSettings);
+router.get("/logs", ctrl.getControlLogs);
+
 module.exports = router;
