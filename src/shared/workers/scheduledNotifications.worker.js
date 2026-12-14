@@ -1,21 +1,23 @@
 const service = require("../../web/admin/notifications/adminNotifications.service");
+const notificationEngine = require("../../services/notificationEngine.service");
 
 let intervalId = null;
 
+function runAll() {
+  return Promise.all([
+    service.processDueScheduledNotifications().catch((e) => {
+      console.error("❌ [Scheduled Notifications Worker] Broadcast check error:", e.message);
+    }),
+    notificationEngine.processDueScheduledSends().catch((e) => {
+      console.error("❌ [Scheduled Notifications Worker] Rule scheduler error:", e.message);
+    }),
+  ]);
+}
+
 function start() {
   console.log("⏰ [Scheduled Notifications Worker] Started (checking for due notifications every 30 seconds).");
-  
-  // Run initial check on startup
-  service.processDueScheduledNotifications().catch((e) => {
-    console.error("❌ [Scheduled Notifications Worker] Initial check error:", e.message);
-  });
-
-  // Check every 30 seconds
-  intervalId = setInterval(() => {
-    service.processDueScheduledNotifications().catch((e) => {
-      console.error("❌ [Scheduled Notifications Worker] Check error:", e.message);
-    });
-  }, 30 * 1000);
+  runAll();
+  intervalId = setInterval(runAll, 30 * 1000);
 }
 
 function stop() {

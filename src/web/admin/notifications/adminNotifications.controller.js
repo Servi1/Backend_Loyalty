@@ -1,5 +1,6 @@
 const catchAsync = require("../../../utils/catchAsync");
 const service = require("./adminNotifications.service");
+const controlCenter = require("./notificationControlCenter.service");
 
 const sendBroadcast = catchAsync(async (req, res) => {
   const { title, titleEn, titleAr, body, bodyEn, bodyAr, imageUrl, targetAudience, action, scheduledFor, repeatWeekly, repeatDays, repeatTime } = req.body;
@@ -77,6 +78,36 @@ const getStatus = catchAsync(async (req, res) => {
   res.json({ success: true, data: result });
 });
 
+const listTypes = catchAsync(async (_req, res) => {
+  const data = await controlCenter.listTypes();
+  res.json({ success: true, data });
+});
+
+const toggleType = catchAsync(async (req, res) => {
+  const data = await controlCenter.toggleType(req.params.code, req.body.enabled);
+  res.json({ success: true, data });
+});
+
+const updateTypeConfig = catchAsync(async (req, res) => {
+  const data = await controlCenter.updateTypeConfig(req.params.code, req.body, req.user?.email || req.user?.name);
+  res.json({ success: true, data });
+});
+
+const getControlSettings = catchAsync(async (_req, res) => {
+  const data = await controlCenter.getSettings();
+  res.json({ success: true, data });
+});
+
+const updateControlSettings = catchAsync(async (req, res) => {
+  const data = await controlCenter.updateSettings(req.body);
+  res.json({ success: true, data });
+});
+
+const getControlLogs = catchAsync(async (req, res) => {
+  const data = await controlCenter.getLogs(req.query);
+  res.json({ success: true, data });
+});
+
 module.exports = {
   sendBroadcast,
   cancelScheduled,
@@ -84,4 +115,10 @@ module.exports = {
   getHistory,
   deleteHistory,
   getStatus,
+  listTypes,
+  toggleType,
+  updateTypeConfig,
+  getControlSettings,
+  updateControlSettings,
+  getControlLogs,
 };

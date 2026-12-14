@@ -429,6 +429,16 @@ app.use(["/api/public/pager", "/api/app/pager", "/public/pager"], publicPagerRou
 
 app.use("/api/app/auth", globalAuthRouter);
 app.use("/api/app/notifications", appNotificationsRoutes);
+
+const notificationEngine = require("./src/services/notificationEngine.service");
+app.get(["/api/app/config", "/app/config"], async (_req, res, next) => {
+  try {
+    const cfg = await notificationEngine.getAppConfig();
+    res.json({ success: true, ...cfg, data: cfg });
+  } catch (err) {
+    next(err);
+  }
+});
 app.use("/api/customer/wallets", authenticateAppUser, walletCtrl.getAllWallets);
 app.use("/api/app/support", appSupportRoutes);
 

@@ -1,5 +1,6 @@
 const mainPrisma = require("../../config/prisma");
 const ApiError = require("../../utils/ApiError");
+const notificationEngine = require("../../services/notificationEngine.service");
 
 /**
  * Get all cart items for a user
@@ -37,16 +38,18 @@ const addToCart = async (appUserId, itemData) => {
   });
 
   if (existing) {
-    return await mainPrisma.cartItem.update({
+    const updated = await mainPrisma.cartItem.update({
       where: { id: existing.id },
       data: {
         qty: existing.qty + (qty || 1),
         ...(nameAr ? { nameAr } : {})
       }
     });
+    notificationEngine.scheduleCartReminder(appUserId, brandId, name).catch(() => {});
+    return updated;
   }
 
-  return await mainPrisma.cartItem.create({
+  const created = await mainPrisma.cartItem.create({
     data: {
       appUserId,
       cartLineId,
@@ -61,6 +64,8 @@ const addToCart = async (appUserId, itemData) => {
       flavor
     }
   });
+  notificationEngine.scheduleCartReminder(appUserId, brandId, name).catch(() => {});
+  return created;
 };
 
 /**
@@ -103,7 +108,7 @@ const updateQuantity = async (appUserId, cartLineId, qty) => {
  */
 const removeFromCart = async (appUserId, cartLineId) => {
   try {
-    return await mainPrisma.cartItem.delete({
+    const deleted = await mainPrisma.cartItem.delete({
       where: {
         appUserId_cartLineId: {
           appUserId,
@@ -111,6 +116,11 @@ const removeFromCart = async (appUserId, cartLineId) => {
         }
       }
     });
+    const remaining = await mainPrisma.cartItem.count({ where: { appUserId } });
+    if (remaining === 0) {
+      notificationEngine.cancelCartReminders(appUserId).catch(() => {});
+    }
+    return deleted;
   } catch (error) {
     if (error.code === 'P2025') {
       throw new ApiError(404, "Cart item not found");
@@ -125,9 +135,11 @@ const removeFromCart = async (appUserId, cartLineId) => {
  * @returns {Promise<object>}
  */
 const clearCart = async (appUserId) => {
-  return await mainPrisma.cartItem.deleteMany({
+  const res = await mainPrisma.cartItem.deleteMany({
     where: { appUserId }
   });
+  notificationEngine.cancelCartReminders(appUserId).catch(() => {});
+  return res;
 };
 
 module.exports = {

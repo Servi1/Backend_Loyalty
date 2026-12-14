@@ -390,6 +390,7 @@ const update = async (id, data, user = null) => {
     { key: "subAppServi", serviceType: "app_servi", priceKey: "priceAppServi", defaultPrice: 29.0 },
     { key: "subLoyalty", serviceType: "loyalty", priceKey: "priceLoyalty", defaultPrice: 0.0 },
     { key: "subStamps", serviceType: "stamps", priceKey: "priceStamps", defaultPrice: 0.0 },
+    { key: "subCustomerNearStore", serviceType: "customer_near_store", priceKey: "priceCustomerNearStore", defaultPrice: 0.0 },
   ];
 
   for (const tf of toggleFields) {
@@ -1159,6 +1160,7 @@ const getSubscriptions = async () => {
     if (tenant.subBrandStory) { amount += getMonthlyEquivalent(tenant.priceBrandStory, "cycleBrandStory"); activeFeatures.push("Brand Story"); }
     if (tenant.subLoyalty) { amount += getMonthlyEquivalent(tenant.priceLoyalty, "cycleLoyalty"); activeFeatures.push("Loyalty Points"); }
     if (tenant.subStamps) { amount += getMonthlyEquivalent(tenant.priceStamps, "cycleStamps"); activeFeatures.push("Digital Stamps"); }
+    if (tenant.subCustomerNearStore) { amount += getMonthlyEquivalent(tenant.priceCustomerNearStore, "cycleCustomerNearStore"); activeFeatures.push("Customer Near Store"); }
 
     amount = parseFloat(amount.toFixed(2));
     const planName = activeFeatures.length > 0 ? activeFeatures.join(", ") : "Free";
@@ -1200,6 +1202,7 @@ const getSubscriptions = async () => {
       subBrandStory: tenant.subBrandStory,
       subLoyalty: tenant.subLoyalty,
       subStamps: tenant.subStamps,
+      subCustomerNearStore: tenant.subCustomerNearStore,
       kdsQuantity: tenant.kdsQuantity,
       cdsQuantity: tenant.cdsQuantity,
       pagerQuantity: tenant.pagerQuantity,
@@ -1209,6 +1212,8 @@ const getSubscriptions = async () => {
       cycleLoyalty: tenant.cycleLoyalty,
       priceStamps: tenant.priceStamps,
       cycleStamps: tenant.cycleStamps,
+      priceCustomerNearStore: tenant.priceCustomerNearStore,
+      cycleCustomerNearStore: tenant.cycleCustomerNearStore,
       priceBrandStory: tenant.priceBrandStory,
       cycleBrandStory: tenant.cycleBrandStory,
       priceAppBrand: tenant.priceAppBrand,
@@ -1484,6 +1489,7 @@ const getInvoices = async (filters = {}) => {
         { flag: "subBrandStory", priceKey: "priceBrandStory", cycleKey: "cycleBrandStory", defaultPrice: 0.0, label: "Brand Story Feature", isSlot: false, typeKey: "brand_story" },
         { flag: "subLoyalty", priceKey: "priceLoyalty", cycleKey: "cycleLoyalty", defaultPrice: 0.0, label: "Loyalty Points Program", isSlot: false, typeKey: "loyalty" },
         { flag: "subStamps", priceKey: "priceStamps", cycleKey: "cycleStamps", defaultPrice: 0.0, label: "Digital Stamps Program", isSlot: false, typeKey: "stamps" },
+        { flag: "subCustomerNearStore", priceKey: "priceCustomerNearStore", cycleKey: "cycleCustomerNearStore", defaultPrice: 0.0, label: "Customer Near Store", isSlot: false, typeKey: "customer_near_store" },
       ];
 
       // Track base slot counts to align add-on slots with remaining registered devices
@@ -1748,6 +1754,7 @@ const getInvoices = async (filters = {}) => {
       if (tenant.subBrandStory) activeFeatures.push("Brand Story");
       if (tenant.subLoyalty) activeFeatures.push("Loyalty Points");
       if (tenant.subStamps) activeFeatures.push("Digital Stamps");
+      if (tenant.subCustomerNearStore) activeFeatures.push("Customer Near Store");
       const planName = activeFeatures.length > 0 ? activeFeatures.join(", ") : "Free";
 
       const startPeriodStr = new Date(Math.max(monthStart.getTime(), startedAt.getTime())).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
