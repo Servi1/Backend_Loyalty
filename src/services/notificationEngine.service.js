@@ -61,21 +61,52 @@ function isUserOptedIn(user, settingCategory) {
   return true;
 }
 
-async function scheduleCartReminder(customerId, brandId, itemName) {
+async function resolveEffectiveConfig(type, brandId, branchId) {
+  const [brandOv, branchOv] = await Promise.all([
+    brandId
+      ? mainPrisma.brandNotificationOverride.findUnique({
+          where: { tenantId_typeCode: { tenantId: brandId, typeCode: type.code } },
+        })
+      : null,
+    brandId && branchId
+      ? mainPrisma.branchNotificationOverride.findUnique({
+          where: { tenantId_branchId_typeCode: { tenantId: brandId, branchId, typeCode: type.code } },
+        })
+      : null,
+  ]);
+
+  const pick = (branchVal, brandVal, globalVal) =>
+    branchVal !== null && branchVal !== undefined
+      ? branchVal
+      : brandVal !== null && brandVal !== undefined
+      ? brandVal
+      : globalVal;
+
+  return {
+    enabled: pick(branchOv?.enabled, brandOv?.enabled, type.enabled && type.status === "live"),
+    offsetValue: pick(branchOv?.offsetValue, brandOv?.offsetValue, type.rule?.offsetValue ?? 10),
+    offsetUnit: pick(branchOv?.offsetUnit, brandOv?.offsetUnit, type.rule?.offsetUnit ?? "minutes"),
+    titleEn: pick(branchOv?.titleEn, brandOv?.titleEn, type.template?.titleEn || ""),
+    bodyEn: pick(branchOv?.bodyEn, brandOv?.bodyEn, type.template?.bodyEn || ""),
+    titleAr: pick(branchOv?.titleAr, brandOv?.titleAr, type.template?.titleAr || ""),
+    bodyAr: pick(branchOv?.bodyAr, brandOv?.bodyAr, type.template?.bodyAr || ""),
+  };
+}
+
+async function scheduleCartReminder(customerId, brandId, itemName, branchId = null) {
   if (!customerId) return null;
   await ensureNotificationDefaultsSeeded();
 
   const type = await mainPrisma.notificationType.findUnique({
     where: { code: "4.1" },
-    include: { rule: true },
+    include: { rule: true, template: true },
   });
 
-  if (!type || !type.enabled || type.status !== "live") return null;
+  if (!type) return null;
+  const eff = await resolveEffectiveConfig(type, brandId, branchId);
+  if (!eff.enabled) return null;
 
-  const delayMs = computeOffsetMs(
-    type.rule?.offsetValue ?? 10,
-    type.rule?.offsetUnit ?? "minutes"
-  );
+  const delayMs = computeOffsetMs(eff.offsetValue, eff.offsetUnit);
   const sendAt = new Date(Date.now() + delayMs);
 
   // Reset any existing pending 4.1 / 4.2 for this customer
@@ -94,7 +125,7 @@ async function scheduleCartReminder(customerId, brandId, itemName) {
       typeCode: "4.1",
       entityType: "cart",
       entityId: brandId || null,
-      payloadJson: { brandId: brandId || null, item: itemName || "" },
+      payloadJson: { brandId: brandId || null, branchId: branchId || null, item: itemName || "" },
       sendAt,
       status: "pending",
     },
@@ -248,6 +279,15 @@ async function processDueScheduledSends() {
       }
 
       const payload = job.payloadJson || {};
+      const eff = await resolveEffectiveConfig(type, payload.brandId || job.entityId, payload.branchId || null);
+      if (!eff.enabled) {
+        await mainPrisma.scheduledNotificationSend.update({
+          where: { id: job.id },
+          data: { status: "skipped" },
+        });
+        continue;
+      }
+
       let brandName = "SERVI";
       let brandNameAr = "سيرفي";
       if (payload.brandId || job.entityId) {
@@ -272,10 +312,10 @@ async function processDueScheduledSends() {
         customer_first_name: user.name || "",
       };
 
-      const titleEn = interpolate(type.template.titleEn, varsEn);
-      const bodyEn = interpolate(type.template.bodyEn, varsEn);
-      const titleAr = interpolate(type.template.titleAr, varsAr);
-      const bodyAr = interpolate(type.template.bodyAr, varsAr);
+      const titleEn = interpolate(eff.titleEn, varsEn);
+      const bodyEn = interpolate(eff.bodyEn, varsEn);
+      const titleAr = interpolate(eff.titleAr, varsAr);
+      const bodyAr = interpolate(eff.bodyAr, varsAr);
 
       const isAr = user.language === "ar";
       const title = isAr ? titleAr : titleEn;
@@ -353,7 +393,7 @@ async function processDueScheduledSends() {
 async function getAppConfig() {
   await ensureNotificationDefaultsSeeded();
 
-  const [settings, nearbyTypes, subscribedTenants] = await Promise.all([
+  const [settings, nearbyTypes, subscribedTenants, brandOverrides, branchOverrides] = await Promise.all([
     mainPrisma.notificationSettings.findUnique({ where: { id: "default" } }),
     mainPrisma.notificationType.findMany({
       where: { group: "nearby", enabled: true, status: "live" },
@@ -362,6 +402,12 @@ async function getAppConfig() {
     mainPrisma.tenant.findMany({
       where: { isActive: true, subCustomerNearStore: true },
       select: { id: true, slug: true, name: true, nameAr: true },
+    }),
+    mainPrisma.brandNotificationOverride.findMany({
+      where: { typeCode: { in: ["7.1", "7.2", "7.3", "7.4", "7.5"] } },
+    }),
+    mainPrisma.branchNotificationOverride.findMany({
+      where: { typeCode: { in: ["7.1", "7.2", "7.3", "7.4", "7.5"] } },
     }),
   ]);
 
@@ -373,6 +419,8 @@ async function getAppConfig() {
         branchCooldownDays: settings?.branchCooldownDays ?? 7,
         openOnly: settings?.openOnly ?? true,
         subscribedTenantIds: subscribedTenants.map((t) => t.id),
+        brandOverrides,
+        branchOverrides,
         templates: nearbyTypes.reduce((acc, nt) => {
           if (nt.template) {
             acc[nt.code] = {
