@@ -832,3 +832,47 @@ model InAppInbox {
 
   @@index([customerId, expiresAt])
 }
+
+model BrandNotificationOverride {
+  id                 String   @id @default(uuid())
+  tenantId           String
+  typeCode           String
+  enabled            Boolean?
+  offsetValue        Int?
+  offsetUnit         String?
+  titleEn            String?
+  bodyEn             String?
+  titleAr            String?
+  bodyAr             String?
+  geofenceM          Int?
+  dwellMin           Int?
+  branchCooldownDays Int?
+  openOnly           Boolean?
+  updatedBy          String?
+  updatedAt          DateTime @updatedAt
+
+  @@unique([tenantId, typeCode])
+  @@index([tenantId])
+}
+
+model BranchNotificationOverride {
+  id          String   @id @default(uuid())
+  tenantId    String
+  branchId    String
+  typeCode    String
+  enabled     Boolean?
+  offsetValue Int?
+  offsetUnit  String?
+  titleEn     String?
+  bodyEn      String?
+  titleAr     String?
+  bodyAr      String?
+  geofenceM   Int?
+  dwellMin    Int?
+  openOnly    Boolean?
+  updatedBy   String?
+  updatedAt   DateTime @updatedAt
+
+  @@unique([tenantId, branchId, typeCode])
+  @@index([tenantId, branchId])
+}

@@ -108,6 +108,33 @@ const getControlLogs = catchAsync(async (req, res) => {
   res.json({ success: true, data });
 });
 
+const getTreeData = catchAsync(async (_req, res) => {
+  const data = await controlCenter.getTreeData();
+  res.json({ success: true, data });
+});
+
+const upsertBrandOverride = catchAsync(async (req, res) => {
+  const data = await controlCenter.upsertBrandOverride(req.body, req.user?.email || req.user?.name);
+  res.json({ success: true, data });
+});
+
+const deleteBrandOverride = catchAsync(async (req, res) => {
+  const { tenantId, typeCode } = req.query;
+  const data = await controlCenter.deleteBrandOverride(String(tenantId), String(typeCode));
+  res.json({ success: true, data });
+});
+
+const upsertBranchOverride = catchAsync(async (req, res) => {
+  const data = await controlCenter.upsertBranchOverride(req.body, req.user?.email || req.user?.name);
+  res.json({ success: true, data });
+});
+
+const deleteBranchOverride = catchAsync(async (req, res) => {
+  const { tenantId, branchId, typeCode } = req.query;
+  const data = await controlCenter.deleteBranchOverride(String(tenantId), String(branchId), String(typeCode));
+  res.json({ success: true, data });
+});
+
 module.exports = {
   sendBroadcast,
   cancelScheduled,
@@ -121,4 +148,9 @@ module.exports = {
   getControlSettings,
   updateControlSettings,
   getControlLogs,
+  getTreeData,
+  upsertBrandOverride,
+  deleteBrandOverride,
+  upsertBranchOverride,
+  deleteBranchOverride,
 };
