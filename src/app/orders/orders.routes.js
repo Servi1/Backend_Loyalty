@@ -12,7 +12,7 @@ const { Router } = require("express");
 const ctrl = require("./orders.controller");
 const { authenticateAppUser } = require("../middlewares/appAuth.middleware");
 const { requireAppTenant } = require("../middlewares/appTenant.middleware");
-const { upload } = require("../../middlewares/uploadMiddleware");
+const upload = require("../../middlewares/uploadMiddleware");
 
 const setReviewUploadDir = (req, _res, next) => {
   req.uploadDir = "reviews";
