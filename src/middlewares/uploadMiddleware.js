@@ -11,7 +11,7 @@ if (!fs.existsSync(uploadDir)) {
 }
 
 // Sub-directories for different upload types
-const subDirs = ["menus", "logos", "avatars", "branches", "doorsteps", "support"];
+const subDirs = ["menus", "logos", "avatars", "branches", "doorsteps", "support", "reviews"];
 subDirs.forEach((dir) => {
   const fullPath = path.join(uploadDir, dir);
   if (!fs.existsSync(fullPath)) {

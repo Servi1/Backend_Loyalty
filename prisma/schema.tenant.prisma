@@ -60,6 +60,8 @@ model User {
   rating    Float?   @default(5.0)
   ratingCount Int    @default(0)
   bufferTime  Int?   @default(0)
+  title       Json?
+  languages   Json?
  
   // Relations
   branchId  String?
@@ -240,6 +242,10 @@ model MenuItem {
   description   String?
   descriptionAr String?
   price         Float
+  wasPrice      Float?
+  fromPrice     Boolean @default(false)
+  minutes       Json?
+  includes      Json?
   imageUrl    String?
   isAvailable Boolean @default(true)
   isChefPick  Boolean @default(false)
@@ -320,6 +326,16 @@ model Order {
   comment          String?
   staffRating      Int?
   staffComment     String?
+  payMode            String?
+  paidNow            Float?
+  balanceDue         Float?
+  policyAcceptedAt   DateTime?
+  policySnapshot     Json?
+  refund             Float?
+  reviewed           Boolean   @default(false)
+  reviewPhotos       Json?
+  reviewReply        Json?
+  hiddenReviewPhotos Json?
 
   // ZATCA Phase 2 E-Invoicing Tracking Fields
   zatcaXml        String?

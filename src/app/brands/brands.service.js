@@ -157,6 +157,7 @@ const getBrands = async (userId) => {
       stampEnabled: isStampEnabled,
       stampsEnabled: isStampEnabled,
       loyaltyStamps: isStampEnabled,
+      bookingPolicy: t.bookingPolicy || null,
     };
   });
 };

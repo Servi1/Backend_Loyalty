@@ -187,6 +187,7 @@ model Tenant {
   isActive             Boolean          @default(true)
   subscriptionPaused   Boolean          @default(false)
   category             String?
+  bookingPolicy        Json?
  
   // Relations
   aggregatedOrders    AggregatedOrder[]
@@ -246,6 +247,16 @@ model AggregatedOrder {
   comment          String?
   staffRating      Int?
   staffComment     String?
+  payMode            String?
+  paidNow            Float?
+  balanceDue         Float?
+  policyAcceptedAt   DateTime?
+  policySnapshot     Json?
+  refund             Float?
+  reviewed           Boolean  @default(false)
+  reviewPhotos       Json?
+  reviewReply        Json?
+  hiddenReviewPhotos Json?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
  
@@ -345,6 +356,16 @@ model Order {
   comment          String?
   staffRating      Int?
   staffComment     String?
+  payMode            String?
+  paidNow            Float?
+  balanceDue         Float?
+  policyAcceptedAt   DateTime?
+  policySnapshot     Json?
+  refund             Float?
+  reviewed           Boolean   @default(false)
+  reviewPhotos       Json?
+  reviewReply        Json?
+  hiddenReviewPhotos Json?
 
   createdAt   DateTime    @default(now())
   updatedAt   DateTime    @updatedAt

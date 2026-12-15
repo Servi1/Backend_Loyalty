@@ -142,8 +142,29 @@ const getOne = catchAsync(async (req, res) => {
 });
 
 const getStaff = catchAsync(async (req, res) => {
-  const staff = await branchesService.getBranchStaff(req.tenantDb, req.params.branchId);
-  const data = staff.map(s => ({ ...s, avatarUrl: getAppImageURL(s.avatarUrl) }));
+  let customerId = req.user?.id || null;
+  if (!customerId && req.headers.authorization && req.headers.authorization.startsWith("Bearer ")) {
+    try {
+      const jwt = require("jsonwebtoken");
+      const { JWT_SECRET } = require("../../config");
+      const decoded = jwt.verify(req.headers.authorization.slice(7), JWT_SECRET);
+      if (decoded?.id) customerId = decoded.id;
+    } catch (_) {}
+  }
+  const staff = await branchesService.getBranchStaff(req.tenantDb, req.params.branchId, customerId);
+  const data = staff.map(s => ({
+    ...s,
+    avatarUrl: getAppImageURL(s.avatarUrl),
+    workPhotos: Array.isArray(s.workPhotos)
+      ? s.workPhotos.map(w => ({ ...w, photo: getAppImageURL(w.photo) || w.photo }))
+      : [],
+    reviewList: Array.isArray(s.reviewList)
+      ? s.reviewList.map(r => ({
+          ...r,
+          photos: Array.isArray(r.photos) ? r.photos.map(p => getAppImageURL(p) || p) : undefined,
+        }))
+      : [],
+  }));
   res.json({ success: true, data });
 });
 

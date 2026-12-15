@@ -351,7 +351,7 @@ const validateOrderCoupon = async (db, userId, body = {}, tenantId = null) => {
 // ─── placeOrder ───────────────────────────────────────────────────────────────
 
 const placeOrder = async (db, userId, body, tenantId, tenant) => {
-  let { branchId, tableId, qrCashierId, cashierId, type = "DINE_IN", customOrderTypeId, items, notes, total, paymentMethod, source, staffId, earnRate, selectedSlot, selectedSlotDate, customerName, customerPhone, couponCode, coupon, rewardCouponCode } = body;
+  let { branchId, tableId, qrCashierId, cashierId, type = "DINE_IN", customOrderTypeId, items, notes, total, paymentMethod, payMode, source, staffId, earnRate, selectedSlot, selectedSlotDate, customerName, customerPhone, couponCode, coupon, rewardCouponCode } = body;
 
   if (!branchId) throw new ApiError(400, "branchId is required");
   if (!items || !Array.isArray(items) || items.length === 0) {
@@ -1333,6 +1333,44 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
       }
     }
 
+    // Booking payment mode & policy snapshot
+    const isBookingOrder = resolvedOrderType === "SCHEDULED" || Boolean(selectedSlot) || Boolean(payMode);
+    const bPolicy = tenant?.bookingPolicy && typeof tenant.bookingPolicy === "object" ? tenant.bookingPolicy : null;
+    let resolvedPayMode = null;
+    let resolvedPaidNow = null;
+    let resolvedBalanceDue = null;
+    let resolvedPolicyAcceptedAt = null;
+    let resolvedPolicySnapshot = null;
+
+    if (isBookingOrder && !isFreeRewardOrder && paymentMethod !== "points") {
+      const requestedMode = payMode || "full";
+      if (!["full", "deposit", "venue"].includes(requestedMode)) {
+        throw new ApiError(400, "Invalid payMode");
+      }
+      if (requestedMode === "venue" && !bPolicy?.payAtVenue) {
+        throw new ApiError(400, "Pay at the venue is not enabled for this brand");
+      }
+      if (requestedMode === "deposit" && (!bPolicy?.deposit || !bPolicy.deposit.value)) {
+        throw new ApiError(400, "Deposit is not enabled for this brand");
+      }
+      resolvedPayMode = requestedMode;
+      if (requestedMode === "venue") {
+        resolvedPaidNow = 0;
+      } else if (requestedMode === "deposit") {
+        const dep = bPolicy.deposit.type === "percent"
+          ? (finalOrderTotal * bPolicy.deposit.value) / 100
+          : bPolicy.deposit.value;
+        resolvedPaidNow = Math.round(Math.min(dep, finalOrderTotal) * 100) / 100;
+      } else {
+        resolvedPaidNow = finalOrderTotal;
+      }
+      resolvedBalanceDue = Math.round(Math.max(0, finalOrderTotal - resolvedPaidNow) * 100) / 100;
+      if (bPolicy) {
+        resolvedPolicyAcceptedAt = new Date();
+        resolvedPolicySnapshot = bPolicy;
+      }
+    }
+
     const createdOrder = await tx.order.create({
       data: {
         orderNumber,
@@ -1356,6 +1394,11 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
         source: orderSource,
         paymentMethod: paymentMethod || "cash",
         pointsRedeemed: pointsRedeemed,
+        payMode: resolvedPayMode,
+        paidNow: resolvedPaidNow,
+        balanceDue: resolvedBalanceDue,
+        policyAcceptedAt: resolvedPolicyAcceptedAt,
+        policySnapshot: resolvedPolicySnapshot,
         customOrderTypeId: customOrderTypeId || null,
         items: {
           create: orderItems.map((oi) => ({
@@ -1556,6 +1599,11 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
         loyaltyEarnRate: order.loyaltyEarnRate,
         paymentMethod: paymentMethod || "cash",
         pointsRedeemed: pointsRedeemed,
+        payMode: order.payMode || null,
+        paidNow: order.paidNow ?? null,
+        balanceDue: order.balanceDue ?? null,
+        policyAcceptedAt: order.policyAcceptedAt || null,
+        policySnapshot: order.policySnapshot || null,
         tenantId: tenantId,
         branchId: order.branchId,
         tableId: order.tableId,
@@ -2100,7 +2148,11 @@ const notifyArrived = async (db, orderId, userId, io) => {
 };
 
 const submitReview = async (db, orderId, userId, reviewData = {}) => {
-  const { rating, comment, staffRating, staffComment } = reviewData;
+  const { stars, text, photos } = reviewData;
+  const rating = reviewData.rating !== undefined ? Number(reviewData.rating) : (stars !== undefined ? Number(stars) : undefined);
+  const comment = reviewData.comment !== undefined ? reviewData.comment : text;
+  const staffRating = reviewData.staffRating !== undefined ? Number(reviewData.staffRating) : rating;
+  const staffComment = reviewData.staffComment !== undefined ? reviewData.staffComment : comment;
 
   // 1. Verify order exists and belongs to user in main DB
   const mainOrder = await mainPrisma.order.findFirst({
@@ -2111,6 +2163,17 @@ const submitReview = async (db, orderId, userId, reviewData = {}) => {
   if (mainOrder.status !== "COMPLETED") {
     throw new ApiError(400, "Only completed orders can be reviewed");
   }
+  if (mainOrder.reviewed) {
+    throw new ApiError(400, "This booking has already been reviewed");
+  }
+
+  let tenant = null;
+  if (mainOrder.tenantId) {
+    tenant = await mainPrisma.tenant.findUnique({ where: { id: mainOrder.tenantId } });
+    if (tenant?.bookingPolicy && tenant.bookingPolicy.reviews === false) {
+      throw new ApiError(400, "Reviews are disabled for this brand");
+    }
+  }
 
   // Build update object
   const updateData = {};
@@ -2118,16 +2181,20 @@ const submitReview = async (db, orderId, userId, reviewData = {}) => {
     if (rating < 1 || rating > 5) throw new ApiError(400, "Rating must be between 1 and 5");
     updateData.rating = rating;
   }
-  if (comment !== undefined) updateData.comment = comment;
+  if (comment !== undefined) updateData.comment = String(comment).slice(0, 600);
   if (staffRating !== undefined) {
     if (staffRating < 1 || staffRating > 5) throw new ApiError(400, "Staff rating must be between 1 and 5");
     updateData.staffRating = staffRating;
   }
-  if (staffComment !== undefined) updateData.staffComment = staffComment;
+  if (staffComment !== undefined) updateData.staffComment = String(staffComment).slice(0, 600);
+  if (Array.isArray(photos) && photos.length > 0) {
+    updateData.reviewPhotos = photos.slice(0, 4);
+  }
 
   if (Object.keys(updateData).length === 0) {
     throw new ApiError(400, "No review fields provided");
   }
+  updateData.reviewed = true;
 
   // 2. Update rating and comment in main registry Order
   const updatedMainOrder = await mainPrisma.order.update({
@@ -2233,4 +2300,183 @@ const submitReview = async (db, orderId, userId, reviewData = {}) => {
   return updatedTenantOrder || updatedMainOrder;
 };
 
-module.exports = { placeOrder, validateOrderCoupon, getMyOrders, getOrder, payHaltedOrder, notifyArrived, submitReview };
+const parseBookingStartMs = (order) => {
+  if (!order) return null;
+  if (order.selectedSlotDate && order.selectedSlot) {
+    const dt = new Date(`${order.selectedSlotDate}T${order.selectedSlot}:00`);
+    if (!Number.isNaN(dt.getTime())) return dt.getTime();
+  }
+  if (order.selectedSlot && order.selectedSlot.includes("T")) {
+    const dt = new Date(order.selectedSlot);
+    if (!Number.isNaN(dt.getTime())) return dt.getTime();
+  }
+  return order.createdAt ? new Date(order.createdAt).getTime() : null;
+};
+
+const rescheduleBooking = async (db, orderId, userId, { slot, slotDate } = {}, io = null) => {
+  if (!slot) throw new ApiError(400, "slot is required");
+
+  const mainOrder = await mainPrisma.order.findFirst({
+    where: { id: orderId, appUserId: userId },
+  });
+  if (!mainOrder) throw new ApiError(404, "Order not found");
+  if (["CANCELLED", "COMPLETED"].includes(mainOrder.status)) {
+    throw new ApiError(400, "Cannot reschedule a completed or cancelled booking");
+  }
+
+  const tenant = mainOrder.tenantId
+    ? await mainPrisma.tenant.findUnique({ where: { id: mainOrder.tenantId } })
+    : null;
+  const policy = mainOrder.policySnapshot || tenant?.bookingPolicy || null;
+
+  if (policy && policy.allowReschedule === false) {
+    throw new ApiError(400, "Rescheduling in the app is disabled; please call the branch");
+  }
+
+  const startMs = parseBookingStartMs(mainOrder);
+  const cutoffHours = policy?.rescheduleHours ?? policy?.freeCancelHours ?? 0;
+  if (startMs && cutoffHours > 0) {
+    const cutoffMs = startMs - cutoffHours * 3600000;
+    if (Date.now() >= cutoffMs) {
+      throw new ApiError(400, "Past reschedule cut-off time; please call the branch");
+    }
+  }
+
+  // Parse slot (supports ISO string or "HH:mm" + slotDate)
+  let nextSlot = slot;
+  let nextSlotDate = slotDate || mainOrder.selectedSlotDate;
+  if (typeof slot === "string" && slot.includes("T")) {
+    const d = new Date(slot);
+    if (!Number.isNaN(d.getTime())) {
+      nextSlotDate = d.toISOString().slice(0, 10);
+      nextSlot = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    }
+  }
+
+  let activeDb = db;
+  if (!activeDb && tenant?.dbUrl) {
+    const { getTenantClient } = require("../../config/tenantManager");
+    activeDb = getTenantClient(tenant.dbUrl);
+  }
+
+  const updatedMain = await mainPrisma.order.update({
+    where: { id: orderId },
+    data: {
+      previousSlot: mainOrder.selectedSlot,
+      previousSlotDate: mainOrder.selectedSlotDate,
+      selectedSlot: nextSlot,
+      selectedSlotDate: nextSlotDate,
+    },
+  });
+
+  let updatedTenantOrder = null;
+  if (activeDb) {
+    updatedTenantOrder = await activeDb.order.update({
+      where: { id: orderId },
+      data: {
+        previousSlot: mainOrder.selectedSlot,
+        previousSlotDate: mainOrder.selectedSlotDate,
+        selectedSlot: nextSlot,
+        selectedSlotDate: nextSlotDate,
+      },
+      include: {
+        items: { include: { menuItem: true } },
+        branch: true,
+        table: true,
+      },
+    });
+    await activeDb.orderItem.updateMany({
+      where: { orderId },
+      data: {
+        previousSlot: mainOrder.selectedSlot,
+        previousSlotDate: mainOrder.selectedSlotDate,
+        selectedSlot: nextSlot,
+        selectedSlotDate: nextSlotDate,
+      },
+    });
+    await syncToAggregatedOrder(activeDb, mainOrder.tenantId, updatedTenantOrder).catch(() => {});
+  }
+
+  if (io) {
+    try {
+      const { emitOrderUpdate } = require("../../socket/emitOrderUpdate");
+      emitOrderUpdate(io, mainOrder.tenantId, updatedTenantOrder || updatedMain);
+    } catch (_) {}
+  }
+
+  return updatedTenantOrder || updatedMain;
+};
+
+const cancelBooking = async (db, orderId, userId, io = null) => {
+  const mainOrder = await mainPrisma.order.findFirst({
+    where: { id: orderId, appUserId: userId },
+  });
+  if (!mainOrder) throw new ApiError(404, "Order not found");
+  if (["CANCELLED", "COMPLETED"].includes(mainOrder.status)) {
+    throw new ApiError(400, "Booking is already completed or cancelled");
+  }
+
+  const tenant = mainOrder.tenantId
+    ? await mainPrisma.tenant.findUnique({ where: { id: mainOrder.tenantId } })
+    : null;
+  const policy = mainOrder.policySnapshot || tenant?.bookingPolicy || null;
+
+  if (policy && policy.allowCancel === false) {
+    throw new ApiError(400, "Cancelling in the app is disabled; please call the branch");
+  }
+
+  const startMs = parseBookingStartMs(mainOrder);
+  const freeHours = policy?.freeCancelHours ?? 0;
+  const cutoffMs = startMs ? startMs - freeHours * 3600000 : Date.now();
+  const late = Date.now() > cutoffMs;
+  const feePct = policy?.lateFeePct ?? 0;
+  const fee = late ? Math.round(mainOrder.total * (feePct / 100) * 100) / 100 : 0;
+  const paid = mainOrder.paidNow ?? (mainOrder.payMode === "venue" ? 0 : mainOrder.total);
+  const refund = mainOrder.payMode === "venue" ? 0 : Math.max(0, Math.round((paid - fee) * 100) / 100);
+
+  let activeDb = db;
+  if (!activeDb && tenant?.dbUrl) {
+    const { getTenantClient } = require("../../config/tenantManager");
+    activeDb = getTenantClient(tenant.dbUrl);
+  }
+
+  const updatedMain = await mainPrisma.order.update({
+    where: { id: orderId },
+    data: { status: "CANCELLED", refund },
+  });
+
+  let updatedTenantOrder = null;
+  if (activeDb) {
+    updatedTenantOrder = await activeDb.order.update({
+      where: { id: orderId },
+      data: { status: "CANCELLED", refund },
+      include: {
+        items: { include: { menuItem: true } },
+        branch: true,
+        table: true,
+      },
+    });
+    await syncToAggregatedOrder(activeDb, mainOrder.tenantId, updatedTenantOrder).catch(() => {});
+  }
+
+  if (io) {
+    try {
+      const { emitOrderUpdate } = require("../../socket/emitOrderUpdate");
+      emitOrderUpdate(io, mainOrder.tenantId, updatedTenantOrder || updatedMain);
+    } catch (_) {}
+  }
+
+  return updatedTenantOrder || updatedMain;
+};
+
+module.exports = {
+  placeOrder,
+  validateOrderCoupon,
+  getMyOrders,
+  getOrder,
+  payHaltedOrder,
+  notifyArrived,
+  submitReview,
+  rescheduleBooking,
+  cancelBooking,
+};
