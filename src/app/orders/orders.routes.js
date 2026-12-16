@@ -12,12 +12,6 @@ const { Router } = require("express");
 const ctrl = require("./orders.controller");
 const { authenticateAppUser } = require("../middlewares/appAuth.middleware");
 const { requireAppTenant } = require("../middlewares/appTenant.middleware");
-const upload = require("../../middlewares/uploadMiddleware");
-
-const setReviewUploadDir = (req, _res, next) => {
-  req.uploadDir = "reviews";
-  next();
-};
 
 const router = Router();
 
@@ -28,13 +22,12 @@ router.use(authenticateAppUser);
 
 router.post("/", requireAppTenant, ctrl.place);
 router.post("/validate-coupon", requireAppTenant, ctrl.validateCoupon);
-router.post("/review-photos", setReviewUploadDir, upload.array("photos", 4), ctrl.uploadReviewPhotos);
 router.get("/", ctrl.myOrders);
 router.get("/:orderId", ctrl.getOne);
 router.post("/:orderId/pay", ctrl.payOrder);
 router.post("/:orderId/notify-arrived", ctrl.notifyArrived);
 router.post("/:orderId/reschedule", ctrl.rescheduleBooking);
 router.post("/:orderId/cancel", ctrl.cancelBooking);
-router.post("/:orderId/review", setReviewUploadDir, upload.array("photos", 4), ctrl.submitReview);
+router.post("/:orderId/review", ctrl.submitReview);
 
 module.exports = router;

@@ -241,36 +241,6 @@ const notifyArrived = catchAsync(async (req, res) => {
   res.json({ success: true, ...result });
 });
 
-const path = require("path");
-const fs = require("fs");
-const sharp = require("sharp");
-
-const processReviewFiles = async (files = []) => {
-  if (!Array.isArray(files) || files.length === 0) return [];
-  const urls = [];
-  for (const f of files) {
-    try {
-      const parsed = path.parse(f.path);
-      const outPath = path.join(parsed.dir, `${parsed.name}-1080.webp`);
-      await sharp(f.path)
-        .rotate()
-        .resize({ width: 1080, height: 1080, fit: "inside", withoutEnlargement: true })
-        .webp({ quality: 82 })
-        .toFile(outPath);
-      fs.unlink(f.path, () => {});
-      urls.push(`/uploads/reviews/${path.basename(outPath)}`);
-    } catch (_) {
-      urls.push(`/uploads/reviews/${path.basename(f.path)}`);
-    }
-  }
-  return urls;
-};
-
-const uploadReviewPhotos = catchAsync(async (req, res) => {
-  const urls = await processReviewFiles(req.files || []);
-  res.json({ success: true, urls });
-});
-
 const rescheduleBooking = catchAsync(async (req, res) => {
   const io = req.app.get("io");
   const order = await ordersService.rescheduleBooking(
@@ -295,13 +265,7 @@ const cancelBooking = catchAsync(async (req, res) => {
 });
 
 const submitReview = catchAsync(async (req, res) => {
-  const uploadedUrls = await processReviewFiles(req.files || []);
-  const bodyPhotos = Array.isArray(req.body?.photos)
-    ? req.body.photos
-    : typeof req.body?.photos === "string"
-      ? (() => { try { return JSON.parse(req.body.photos); } catch (_) { return []; } })()
-      : [];
-  const photos = [...uploadedUrls, ...bodyPhotos].filter(Boolean).slice(0, 4);
+  const photos = Array.isArray(req.body?.photos) ? req.body.photos.filter(Boolean).slice(0, 4) : [];
   const order = await ordersService.submitReview(
     req.tenantDb,
     req.params.orderId,
@@ -329,7 +293,6 @@ module.exports = {
   getOne,
   payOrder,
   notifyArrived,
-  uploadReviewPhotos,
   rescheduleBooking,
   cancelBooking,
   submitReview,

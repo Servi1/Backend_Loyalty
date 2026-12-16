@@ -76,6 +76,22 @@ router.post(
 );
 
 /**
+ * Unregister mobile app FCM device token (e.g., when disabling all push notifications)
+ * POST /api/app/notifications/unregister-token
+ */
+router.post(
+  "/unregister-token",
+  authenticateAppUser,
+  catchAsync(async (req, res) => {
+    await mainPrisma.appUser.update({
+      where: { id: req.user.id },
+      data: { fcmToken: null },
+    });
+    res.json({ success: true, message: "Device notification token unregistered" });
+  })
+);
+
+/**
  * Get customer notification preference switches
  * GET /api/app/notifications/settings
  */
@@ -94,7 +110,15 @@ router.get(
         notifAccount: true,
       },
     });
-    res.json({ success: true, data: user });
+    const pushEnabled = Boolean(
+      user &&
+        (user.notifOrders ||
+          user.notifRewards ||
+          user.notifOffers ||
+          user.notifNearby ||
+          user.notifAccount)
+    );
+    res.json({ success: true, data: { ...user, pushEnabled } });
   })
 );
 
@@ -106,12 +130,34 @@ router.patch(
   "/settings",
   authenticateAppUser,
   catchAsync(async (req, res) => {
-    const { language, notifRewards, notifOffers, notifNearby } = req.body;
+    const {
+      language,
+      pushEnabled,
+      notifOrders,
+      notifRewards,
+      notifOffers,
+      notifNearby,
+      notifAccount,
+    } = req.body;
     const data = {};
     if (language === "en" || language === "ar") data.language = language;
-    if (typeof notifRewards === "boolean") data.notifRewards = notifRewards;
-    if (typeof notifOffers === "boolean") data.notifOffers = notifOffers;
-    if (typeof notifNearby === "boolean") data.notifNearby = notifNearby;
+
+    if (typeof pushEnabled === "boolean") {
+      data.notifOrders = pushEnabled;
+      data.notifRewards = pushEnabled;
+      data.notifOffers = pushEnabled;
+      data.notifNearby = pushEnabled;
+      data.notifAccount = pushEnabled;
+      if (!pushEnabled) {
+        data.fcmToken = null;
+      }
+    } else {
+      if (typeof notifOrders === "boolean") data.notifOrders = notifOrders;
+      if (typeof notifRewards === "boolean") data.notifRewards = notifRewards;
+      if (typeof notifOffers === "boolean") data.notifOffers = notifOffers;
+      if (typeof notifNearby === "boolean") data.notifNearby = notifNearby;
+      if (typeof notifAccount === "boolean") data.notifAccount = notifAccount;
+    }
 
     const updated = await mainPrisma.appUser.update({
       where: { id: req.user.id },
@@ -125,27 +171,55 @@ router.patch(
         notifAccount: true,
       },
     });
-    res.json({ success: true, data: updated });
+    const effectivePushEnabled = Boolean(
+      updated.notifOrders ||
+        updated.notifRewards ||
+        updated.notifOffers ||
+        updated.notifNearby ||
+        updated.notifAccount
+    );
+    res.json({ success: true, data: { ...updated, pushEnabled: effectivePushEnabled } });
   })
 );
 
 /**
- * Get customer in-app notification inbox (non-expired)
+ * Get customer in-app notification inbox (non-expired, paginated)
  * GET /api/app/notifications/inbox
  */
 router.get(
   "/inbox",
   authenticateAppUser,
   catchAsync(async (req, res) => {
-    const items = await mainPrisma.inAppInbox.findMany({
-      where: {
-        customerId: req.user.id,
-        expiresAt: { gt: new Date() },
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 20));
+    const skip = (page - 1) * limit;
+    const where = {
+      customerId: req.user.id,
+      expiresAt: { gt: new Date() },
+    };
+
+    const [items, total] = await Promise.all([
+      mainPrisma.inAppInbox.findMany({
+        where,
+        orderBy: { createdAt: "desc" },
+        skip,
+        take: limit,
+      }),
+      mainPrisma.inAppInbox.count({ where }),
+    ]);
+
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+    res.json({
+      success: true,
+      data: items,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages,
+        hasMore: skip + items.length < total,
       },
-      orderBy: { createdAt: "desc" },
-      take: 50,
     });
-    res.json({ success: true, data: items });
   })
 );
 

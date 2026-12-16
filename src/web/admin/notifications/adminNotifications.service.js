@@ -90,6 +90,27 @@ async function dispatchFCM({ title, body, imageUrl, targetAudience = "ALL", payl
   if (failureCount > 0 && successCount > 0) status = "PARTIAL";
   if (failureCount > 0 && successCount === 0) status = "FAILED";
 
+  // Save broadcast to each targeted user's in-app inbox
+  if (usersWithToken.length > 0 && status !== "FAILED") {
+    try {
+      const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+      await mainPrisma.inAppInbox.createMany({
+        data: usersWithToken.map((u) => ({
+          customerId: u.id,
+          typeCode: "broadcast",
+          titleEn: title.trim(),
+          bodyEn: body.trim(),
+          titleAr: title.trim(),
+          bodyAr: body.trim(),
+          opensScreen: payloadData?.action || null,
+          expiresAt,
+        })),
+      });
+    } catch (inboxErr) {
+      console.error("[INBOX SAVE WARNING]:", inboxErr.message);
+    }
+  }
+
   return {
     sentCount,
     successCount,
