@@ -490,9 +490,16 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
     }
   }
   
-  const openCheck = isBranchOpenNow(branch);
-  if (!openCheck.isOpen) {
-    throw new ApiError(400, openCheck.reason);
+  const isScheduledOrder =
+    (type && type.toUpperCase() === "SCHEDULED") ||
+    Boolean(selectedSlot || selectedSlotDate) ||
+    (Array.isArray(items) && items.some((it) => Boolean(it?.selectedSlot || it?.selectedSlotDate)));
+
+  if (!isScheduledOrder) {
+    const openCheck = isBranchOpenNow(branch);
+    if (!openCheck.isOpen) {
+      throw new ApiError(400, openCheck.reason);
+    }
   }
 
   // Validate branch online ordering master switch

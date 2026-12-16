@@ -359,43 +359,95 @@ const getBranchStaff = async (db, branchId, customerId = null) => {
   const activeStaff = dbStaff.filter(staff => scheduledStaffIds.has(staff.id));
   const staffIds = activeStaff.map(s => s.id);
 
-  // Aggregate completed bookings, clients, reviews, workPhotos, and customer's lastVisit
-  const completedOrders = staffIds.length
-    ? await db.order.findMany({
-        where: {
-          branchId,
-          status: "COMPLETED",
-          OR: [
-            { staffId: { in: staffIds } },
-            { items: { some: { staffId: { in: staffIds } } } },
-          ],
-        },
-        orderBy: { createdAt: "desc" },
-        select: {
-          id: true,
-          staffId: true,
-          customerId: true,
-          rating: true,
-          staffRating: true,
-          comment: true,
-          staffComment: true,
-          reviewPhotos: true,
-          reviewReply: true,
-          hiddenReviewPhotos: true,
-          reviewed: true,
-          selectedSlotDate: true,
-          createdAt: true,
-          items: { select: { staffId: true } },
-        },
-      })
-    : [];
+  // Aggregate recent completed bookings, clients, reviews, workPhotos, and customer's lastVisit
+  const [completedOrders, customerOrders] = staffIds.length
+    ? await Promise.all([
+        db.order.findMany({
+          where: {
+            branchId,
+            status: "COMPLETED",
+            OR: [
+              { staffId: { in: staffIds } },
+              { items: { some: { staffId: { in: staffIds } } } },
+            ],
+          },
+          orderBy: { createdAt: "desc" },
+          take: 300,
+          select: {
+            id: true,
+            staffId: true,
+            customerId: true,
+            rating: true,
+            staffRating: true,
+            comment: true,
+            staffComment: true,
+            reviewPhotos: true,
+            reviewReply: true,
+            hiddenReviewPhotos: true,
+            reviewed: true,
+            selectedSlotDate: true,
+            createdAt: true,
+            items: { select: { staffId: true } },
+          },
+        }),
+        customerId
+          ? db.order.findMany({
+              where: {
+                branchId,
+                status: "COMPLETED",
+                customerId,
+                OR: [
+                  { staffId: { in: staffIds } },
+                  { items: { some: { staffId: { in: staffIds } } } },
+                ],
+              },
+              orderBy: { createdAt: "desc" },
+              take: 50,
+              select: {
+                staffId: true,
+                createdAt: true,
+                items: { select: { staffId: true } },
+              },
+            })
+          : Promise.resolve([]),
+      ])
+    : [[], []];
 
-  const customerIds = [...new Set(completedOrders.map(o => o.customerId).filter(Boolean))];
+  // Index orders by staffId in O(orders) instead of O(staff * orders)
+  const ordersByStaff = new Map(staffIds.map(id => [id, []]));
+  const reviewedCustomerIds = new Set();
+  for (const o of completedOrders) {
+    const matched = new Set();
+    if (o.staffId && ordersByStaff.has(o.staffId)) matched.add(o.staffId);
+    for (const it of o.items || []) {
+      if (it.staffId && ordersByStaff.has(it.staffId)) matched.add(it.staffId);
+    }
+    for (const sid of matched) {
+      ordersByStaff.get(sid).push(o);
+    }
+    if (o.customerId && (o.reviewed || o.staffRating != null || o.rating != null)) {
+      reviewedCustomerIds.add(o.customerId);
+    }
+  }
+
+  // Index customer's latest visit per staff
+  const lastVisitByStaff = new Map();
+  for (const o of customerOrders) {
+    if (o.staffId && !lastVisitByStaff.has(o.staffId)) {
+      lastVisitByStaff.set(o.staffId, o.createdAt);
+    }
+    for (const it of o.items || []) {
+      if (it.staffId && !lastVisitByStaff.has(it.staffId)) {
+        lastVisitByStaff.set(it.staffId, o.createdAt);
+      }
+    }
+  }
+
   const customerMap = new Map();
-  if (customerIds.length > 0) {
+  if (reviewedCustomerIds.size > 0) {
     try {
       const users = await mainPrisma.appUser.findMany({
-        where: { id: { in: customerIds } },
+        where: { id: { in: Array.from(reviewedCustomerIds) } },
         select: { id: true, name: true },
       });
       users.forEach(u => customerMap.set(u.id, u.name || "Customer"));
@@ -403,17 +455,13 @@ const getBranchStaff = async (db, branchId, customerId = null) => {
   }
 
   return activeStaff.map(staff => {
-    const staffOrders = completedOrders.filter(
-      o => o.staffId === staff.id || (o.items || []).some(it => it.staffId === staff.id)
-    );
+    const staffOrders = ordersByStaff.get(staff.id) || [];
     const uniqueClients = new Set(staffOrders.map(o => o.customerId).filter(Boolean));
     const reviewedOrders = staffOrders.filter(
       o => o.reviewed || o.staffRating != null || o.rating != null
     );
 
-    const lastVisitOrder = customerId
-      ? staffOrders.find(o => o.customerId === customerId)
-      : null;
+    const lastVisitAt = lastVisitByStaff.get(staff.id) || null;
 
     const reviewList = [];
     const workPhotos = [];
@@ -428,24 +476,29 @@ const getBranchStaff = async (db, branchId, customerId = null) => {
         ? o.reviewPhotos.filter(p => typeof p === "string" && !hidden.has(p))
         : [];
 
-      reviewList.push({
-        id: o.id,
-        name,
-        stars,
-        text,
-        date: dateIso,
-        ...(photos.length ? { photos } : {}),
-        ...(o.reviewReply ? { reply: o.reviewReply } : {}),
-      });
-
-      for (const ph of photos) {
-        workPhotos.push({
-          photo: ph,
+      if (reviewList.length < 50) {
+        reviewList.push({
+          id: o.id,
           name,
           stars,
+          text,
           date: dateIso,
-          ...(text ? { text } : {}),
+          ...(photos.length ? { photos } : {}),
+          ...(o.reviewReply ? { reply: o.reviewReply } : {}),
         });
+      }
+
+      if (workPhotos.length < 40) {
+        for (const ph of photos) {
+          workPhotos.push({
+            photo: ph,
+            name,
+            stars,
+            date: dateIso,
+            ...(text ? { text } : {}),
+          });
+          if (workPhotos.length >= 40) break;
+        }
       }
     }
 
@@ -468,8 +521,8 @@ const getBranchStaff = async (db, branchId, customerId = null) => {
       clients: uniqueClients.size,
       reviewList,
       workPhotos,
-      lastVisit: lastVisitOrder
-        ? (lastVisitOrder.createdAt instanceof Date ? lastVisitOrder.createdAt.toISOString() : String(lastVisitOrder.createdAt))
+      lastVisit: lastVisitAt
+        ? (lastVisitAt instanceof Date ? lastVisitAt.toISOString() : String(lastVisitAt))
         : null,
     };
   });
