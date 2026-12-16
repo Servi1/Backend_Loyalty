@@ -91,4 +91,23 @@ const getAll = catchAsync(async (req, res) => {
   res.json({ success: true, data: orders });
 });
 
-module.exports = { create, getByBranch, getMyOrders, updateStatus, updateOrder, getAll };
+const toggleReviewPhotoVisibility = catchAsync(async (req, res) => {
+  const order = await ordersService.toggleReviewPhotoVisibility(
+    req.tenantDb,
+    req.params.id,
+    req.body.photoUrl,
+    Boolean(req.body.hidden)
+  );
+  res.json({ success: true, data: order });
+});
+
+const replyToReview = catchAsync(async (req, res) => {
+  const order = await ordersService.replyToReview(
+    req.tenantDb,
+    req.params.id,
+    req.body.reply
+  );
+  res.json({ success: true, data: order });
+});
+
+module.exports = { create, getByBranch, getMyOrders, updateStatus, updateOrder, getAll, toggleReviewPhotoVisibility, replyToReview };

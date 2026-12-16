@@ -1211,4 +1211,45 @@ const getAll = async (db, { status, branchId, startDate, endDate, page, limit } 
   return orders;
 };
 
-module.exports = { create, getByBranch, getByUser, getByCustomer, updateStatus, updateOrder, getAll };
+const toggleReviewPhotoVisibility = async (db, orderId, photoUrl, hidden) => {
+  const order = await db.order.findUnique({ where: { id: orderId } });
+  if (!order) throw new ApiError(404, "Order not found");
+  if (!photoUrl) throw new ApiError(400, "photoUrl is required");
+
+  const currentHidden = Array.isArray(order.hiddenReviewPhotos) ? [...order.hiddenReviewPhotos] : [];
+  const nextHidden = hidden
+    ? Array.from(new Set([...currentHidden, photoUrl]))
+    : currentHidden.filter((u) => u !== photoUrl);
+
+  const updated = await db.order.update({
+    where: { id: orderId },
+    data: { hiddenReviewPhotos: nextHidden },
+  });
+
+  await mainPrisma.aggregatedOrder.updateMany({
+    where: { id: orderId },
+    data: { hiddenReviewPhotos: nextHidden },
+  }).catch(() => {});
+
+  return updated;
+};
+
+const replyToReview = async (db, orderId, reply) => {
+  const order = await db.order.findUnique({ where: { id: orderId } });
+  if (!order) throw new ApiError(404, "Order not found");
+
+  const text = typeof reply === "string" ? reply.trim() : "";
+  const updated = await db.order.update({
+    where: { id: orderId },
+    data: { reviewReply: text || null },
+  });
+
+  await mainPrisma.aggregatedOrder.updateMany({
+    where: { id: orderId },
+    data: { reviewReply: text || null },
+  }).catch(() => {});
+
+  return updated;
+};
+
+module.exports = { create, getByBranch, getByUser, getByCustomer, updateStatus, updateOrder, getAll, toggleReviewPhotoVisibility, replyToReview };
