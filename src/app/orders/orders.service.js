@@ -1433,6 +1433,10 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
       }
     }
 
+    if (userId) {
+      notificationEngine.cancelCartReminders(userId).catch(() => {});
+    }
+
     return createdOrder;
   });
 
@@ -1708,8 +1712,6 @@ const enrichOrdersWithPointsEarned = async (ordersList, tenantMap = {}) => {
         pointsEarned = 0;
       }
     }
-
-    notificationEngine.cancelCartReminders(userId).catch(() => {});
 
     return {
       ...o,
