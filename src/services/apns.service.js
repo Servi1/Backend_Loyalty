@@ -116,15 +116,45 @@ async function sendApnsPush(deviceToken, { title, body, sound, data = {}, bundle
   });
 }
 
-async function sendPagerReadyPush(deviceToken, { orderNumber, brandName, branchName, ticketId, pagerId } = {}) {
+async function sendPagerReadyPush(deviceToken, { orderNumber, brandName, branchName, ticketId, pagerId, pushPlatform } = {}) {
   const title = brandName ? `${brandName} — Order Ready!` : "Order Ready!";
   const orderLabel = orderNumber ? `Order #${orderNumber}` : "Your order";
   const where = branchName ? ` at ${branchName}` : "";
   const body = `${orderLabel} is ready for pickup${where}.`;
+  const platform = String(pushPlatform || "ios_app_clip").toLowerCase();
+
+  if (platform === "android" || platform === "fcm") {
+    try {
+      const firebaseConfig = require("../config/firebase");
+      if (!firebaseConfig.firebaseInitialized) {
+        return { sent: false, reason: "Firebase not initialized" };
+      }
+      await firebaseConfig.sendPushToUser(deviceToken, {
+        title,
+        body,
+        data: {
+          type: "PAGER_READY",
+          opensScreen: "Pager",
+          ticketId: String(ticketId || ""),
+          pagerId: String(pagerId || ""),
+          orderNumber: String(orderNumber || ""),
+        },
+      });
+      return { sent: true, channel: "fcm" };
+    } catch (err) {
+      return { sent: false, reason: err.message };
+    }
+  }
+
+  const bundleId =
+    platform === "ios_app"
+      ? "POINT.SERVI.APP"
+      : process.env.APNS_BUNDLE_ID || "POINT.SERVI.APP.Clip";
 
   return sendApnsPush(deviceToken, {
     title,
     body,
+    bundleId,
     data: {
       type: "PAGER_READY",
       ticketId,

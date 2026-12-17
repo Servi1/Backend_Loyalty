@@ -262,8 +262,6 @@ const updateStaff = async (db, id, data, currentUser) => {
     name: data.name !== undefined ? data.name : user.name,
     nameAr: data.nameAr !== undefined ? data.nameAr : user.nameAr,
     designationAr: data.designationAr !== undefined ? data.designationAr : user.designationAr,
-    title: data.title !== undefined ? data.title : user.title,
-    languages: data.languages !== undefined ? (Array.isArray(data.languages) ? data.languages : []) : user.languages,
     role: data.role !== undefined ? data.role : user.role,
     customRole: data.customRole !== undefined ? data.customRole : user.customRole,
     avatarUrl: data.avatarUrl !== undefined ? data.avatarUrl : user.avatarUrl,
@@ -276,6 +274,14 @@ const updateStaff = async (db, id, data, currentUser) => {
 
   if (data.email !== undefined) {
     updateData.email = data.email;
+  }
+
+  if (data.title !== undefined) {
+    updateData.title = data.title;
+  }
+
+  if (data.languages !== undefined) {
+    updateData.languages = Array.isArray(data.languages) ? data.languages : [];
   }
 
   if (data.password) {

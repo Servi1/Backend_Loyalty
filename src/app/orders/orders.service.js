@@ -1637,6 +1637,9 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
   // Sync to super admin aggregated orders synchronously
   await syncToAggregatedOrder(db, tenantId, order).catch(console.error);
 
+  const notificationHooks = require("../../services/notificationHooks.service");
+  notificationHooks.onOrderPlaced(order, { tenantId, branchId: order.branchId }).catch(() => {});
+
   return order;
 };
 
@@ -2413,7 +2416,18 @@ const rescheduleBooking = async (db, orderId, userId, { slot, slotDate } = {}, i
     } catch (_) {}
   }
 
-  return updatedTenantOrder || updatedMain;
+  const notificationHooks = require("../../services/notificationHooks.service");
+  const finalOrd = updatedTenantOrder || updatedMain;
+  notificationHooks.onOrderStatusChanged(finalOrd, {
+    previousStatus: mainOrder.status,
+    nextStatus: "CANCELLED",
+    tenantId: mainOrder.tenantId,
+  }).catch(() => {});
+  if (refund > 0) {
+    notificationHooks.onRefundIssued(finalOrd, { tenantId: mainOrder.tenantId, amount: refund }).catch(() => {});
+  }
+
+  return finalOrd;
 };
 
 const cancelBooking = async (db, orderId, userId, io = null) => {
@@ -2475,7 +2489,18 @@ const cancelBooking = async (db, orderId, userId, io = null) => {
     } catch (_) {}
   }
 
-  return updatedTenantOrder || updatedMain;
+  const notificationHooks = require("../../services/notificationHooks.service");
+  const finalOrd = updatedTenantOrder || updatedMain;
+  notificationHooks.onOrderStatusChanged(finalOrd, {
+    previousStatus: mainOrder.status,
+    nextStatus: "CANCELLED",
+    tenantId: mainOrder.tenantId,
+  }).catch(() => {});
+  if (refund > 0) {
+    notificationHooks.onRefundIssued(finalOrd, { tenantId: mainOrder.tenantId, amount: refund }).catch(() => {});
+  }
+
+  return finalOrd;
 };
 
 module.exports = {
