@@ -233,6 +233,28 @@ async function processDueScheduledSends() {
         }
       }
 
+      // Order/Booking/Review guards: cancel if order is no longer eligible
+      if (["1.4", "1.11", "1.12", "2.2", "2.3", "9.1"].includes(job.typeCode) && job.entityId) {
+        const mainOrd = await mainPrisma.order.findUnique({
+          where: { id: job.entityId },
+          select: { status: true, reviewed: true },
+        }).catch(() => null);
+        if (mainOrd) {
+          const st = (mainOrd.status || "").toUpperCase();
+          const shouldCancel =
+            (job.typeCode === "9.1" && (mainOrd.reviewed || st !== "COMPLETED")) ||
+            (["1.4", "1.11", "2.2", "2.3"].includes(job.typeCode) && ["COMPLETED", "CANCELLED", "REJECTED", "REFUNDED"].includes(st)) ||
+            (job.typeCode === "1.12" && st !== "READY");
+          if (shouldCancel) {
+            await mainPrisma.scheduledNotificationSend.update({
+              where: { id: job.id },
+              data: { status: "cancelled" },
+            });
+            continue;
+          }
+        }
+      }
+
       if (!isUserOptedIn(user, type.settingCategory)) {
         await mainPrisma.scheduledNotificationSend.update({
           where: { id: job.id },
@@ -305,11 +327,13 @@ async function processDueScheduledSends() {
         brand: brandName,
         item: payload.item || "your order",
         customer_first_name: user.name || "",
+        ...(payload.varsEn || {}),
       };
       const varsAr = {
         brand: brandNameAr,
         item: payload.item || "طلبك",
         customer_first_name: user.name || "",
+        ...(payload.varsAr || {}),
       };
 
       const titleEn = interpolate(eff.titleEn, varsEn);
@@ -337,6 +361,9 @@ async function processDueScheduledSends() {
               typeCode: type.code,
               opensScreen: type.template.opensScreen || type.opensScreen,
               brandId: String(payload.brandId || job.entityId || ""),
+              branchId: String(payload.branchId || ""),
+              entityId: String(job.entityId || ""),
+              ...(payload.extraData || {}),
             },
           });
           result = "sent";
@@ -452,9 +479,214 @@ async function getAppConfig() {
   };
 }
 
+async function sendImmediateNotification({
+  customerId,
+  typeCode,
+  brandId = null,
+  branchId = null,
+  entityType = null,
+  entityId = null,
+  varsEn = {},
+  varsAr = {},
+  extraData = {},
+}) {
+  if (!customerId || !typeCode) return null;
+  await ensureNotificationDefaultsSeeded();
+
+  const type = await mainPrisma.notificationType.findUnique({
+    where: { code: typeCode },
+    include: { template: true, rule: true },
+  });
+  if (!type || !type.template) return null;
+
+  const eff = await resolveEffectiveConfig(type, brandId, branchId);
+  if (!eff.enabled) return null;
+
+  const user = await mainPrisma.appUser.findUnique({ where: { id: customerId } });
+  if (!user || user.isDelete) return null;
+
+  if (!isUserOptedIn(user, type.settingCategory)) {
+    await logAndSaveInbox({
+      customerId: user.id,
+      typeCode: type.code,
+      language: user.language,
+      titleEn: type.template.titleEn,
+      bodyEn: type.template.bodyEn,
+      titleAr: type.template.titleAr,
+      bodyAr: type.template.bodyAr,
+      result: "skipped",
+      failReason: "Customer opted out",
+      saveToInbox: false,
+    });
+    return null;
+  }
+
+  const settings = await mainPrisma.notificationSettings.findUnique({ where: { id: "default" } });
+  const now = new Date();
+  const respectQuiet = type.rule?.respectQuietHours !== false;
+  const ignoreQuietForCategory =
+    settings?.ordersIgnoreQuiet && (type.settingCategory === "orders" || type.settingCategory === "account");
+
+  if (respectQuiet && !ignoreQuietForCategory && settings && isInQuietHours(settings.quietFrom, settings.quietTo, now)) {
+    const nextAt = nextQuietEnd(settings.quietTo, now);
+    return mainPrisma.scheduledNotificationSend.create({
+      data: {
+        customerId: user.id,
+        typeCode: type.code,
+        entityType: entityType || type.group,
+        entityId: entityId || brandId || null,
+        payloadJson: { brandId, branchId, varsEn, varsAr, extraData },
+        sendAt: nextAt,
+        status: "pending",
+      },
+    });
+  }
+
+  let brandName = "SERVI";
+  let brandNameAr = "سيرفي";
+  if (brandId) {
+    const tenant = await mainPrisma.tenant.findUnique({
+      where: { id: brandId },
+      select: { name: true, nameAr: true },
+    });
+    if (tenant) {
+      brandName = tenant.name || brandName;
+      brandNameAr = tenant.nameAr || tenant.name || brandNameAr;
+    }
+  }
+
+  const mergedEn = { brand: brandName, customer_first_name: user.name || "", ...varsEn };
+  const mergedAr = { brand: brandNameAr, customer_first_name: user.name || "", ...varsAr };
+
+  const titleEn = interpolate(eff.titleEn, mergedEn);
+  const bodyEn = interpolate(eff.bodyEn, mergedEn);
+  const titleAr = interpolate(eff.titleAr, mergedAr);
+  const bodyAr = interpolate(eff.bodyAr, mergedAr);
+
+  const isAr = user.language === "ar";
+  const title = isAr ? titleAr : titleEn;
+  const body = isAr ? bodyAr : bodyEn;
+
+  let result = "failed";
+  let failReason = null;
+
+  if (!user.fcmToken) {
+    failReason = "No FCM token";
+  } else if (!firebaseConfig.firebaseInitialized) {
+    failReason = "Firebase not initialized";
+  } else {
+    try {
+      await firebaseConfig.sendPushToUser(user.fcmToken, {
+        title,
+        body,
+        data: {
+          typeCode: type.code,
+          opensScreen: type.template.opensScreen || type.opensScreen,
+          brandId: String(brandId || ""),
+          branchId: String(branchId || ""),
+          entityId: String(entityId || ""),
+          skipIfLiveActivity: type.rule?.skipIfLiveActivity ? "true" : "false",
+          ...Object.fromEntries(Object.entries(extraData || {}).map(([k, v]) => [k, String(v ?? "")])),
+        },
+      });
+      result = "sent";
+    } catch (err) {
+      failReason = err.message || "FCM send error";
+    }
+  }
+
+  await logAndSaveInbox({
+    customerId: user.id,
+    typeCode: type.code,
+    language: user.language,
+    titleEn,
+    bodyEn,
+    titleAr,
+    bodyAr,
+    opensScreen: type.template.opensScreen || type.opensScreen,
+    entityId: entityId || brandId || null,
+    result,
+    failReason,
+    saveToInbox: type.rule?.saveToInbox !== false,
+    inboxDays: settings?.inboxDays || 30,
+  });
+
+  return { result, failReason };
+}
+
+async function scheduleNotification({
+  customerId,
+  typeCode,
+  brandId = null,
+  branchId = null,
+  entityType = null,
+  entityId = null,
+  sendAt = null,
+  eventTime = null,
+  payloadJson = {},
+}) {
+  if (!customerId || !typeCode) return null;
+  await ensureNotificationDefaultsSeeded();
+
+  const type = await mainPrisma.notificationType.findUnique({
+    where: { code: typeCode },
+    include: { rule: true, template: true },
+  });
+  if (!type) return null;
+
+  const eff = await resolveEffectiveConfig(type, brandId, branchId);
+  if (!eff.enabled) return null;
+
+  let targetDate = sendAt ? new Date(sendAt) : null;
+  if (!targetDate || Number.isNaN(targetDate.getTime())) {
+    const offsetMs = computeOffsetMs(eff.offsetValue, eff.offsetUnit);
+    if (type.rule?.timingMode === "before" && eventTime) {
+      const ev = new Date(eventTime);
+      if (!Number.isNaN(ev.getTime())) {
+        targetDate = new Date(ev.getTime() - offsetMs);
+      }
+    }
+    if (!targetDate) {
+      targetDate = new Date(Date.now() + offsetMs);
+    }
+  }
+  if (targetDate.getTime() <= Date.now()) return null;
+
+  if (entityId) {
+    await mainPrisma.scheduledNotificationSend.updateMany({
+      where: { customerId, typeCode, entityId, status: "pending" },
+      data: { status: "cancelled" },
+    });
+  }
+
+  return mainPrisma.scheduledNotificationSend.create({
+    data: {
+      customerId,
+      typeCode,
+      entityType: entityType || type.group,
+      entityId: entityId || brandId || null,
+      payloadJson: { brandId, branchId, ...payloadJson },
+      sendAt: targetDate,
+      status: "pending",
+    },
+  });
+}
+
+async function cancelScheduledNotifications({ customerId = null, typeCodes = [], entityId = null }) {
+  const where = { status: "pending" };
+  if (customerId) where.customerId = customerId;
+  if (Array.isArray(typeCodes) && typeCodes.length > 0) where.typeCode = { in: typeCodes };
+  if (entityId) where.entityId = entityId;
+  if (!customerId && !entityId) return;
+  await mainPrisma.scheduledNotificationSend.updateMany({ where, data: { status: "cancelled" } });
+}
+
 module.exports = {
   scheduleCartReminder,
   cancelCartReminders,
+  sendImmediateNotification,
+  scheduleNotification,
+  cancelScheduledNotifications,
   processDueScheduledSends,
   getAppConfig,
   logAndSaveInbox,

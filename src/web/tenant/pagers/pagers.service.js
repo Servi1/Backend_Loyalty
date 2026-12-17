@@ -440,7 +440,7 @@ const updateTicketStatus = async (db, mainClient, pagerId, ticketId, body, tenan
       console.warn("[PAGER SMS NOTICE]", smsErr.message);
     }
 
-    // Send APNs Push Notification (for iOS App Clip lock-screen alert + sound)
+    // Send APNs / FCM Push Notification (for iOS App, App Clip, or Android)
     if (ticket.pushToken) {
       sendPagerReadyPush(ticket.pushToken, {
         orderNumber: ticket.orderNumber,
@@ -448,6 +448,7 @@ const updateTicketStatus = async (db, mainClient, pagerId, ticketId, body, tenan
         branchName: ticket.branchName,
         ticketId: ticket.id,
         pagerId: ticket.pagerId,
+        pushPlatform: ticket.pushPlatform,
       }).catch((err) => console.warn("[PAGER APNS NOTICE]", err.message));
     }
   } else if (targetStatus === "COLLECTED") {
@@ -524,7 +525,7 @@ const notifyCustomerTicket = async (db, pagerId, ticketId, tenant, io) => {
     console.warn("[PAGER SMS RE-NOTIFY]", smsErr.message);
   }
 
-  // Re-send APNs Push Notification
+  // Re-send APNs / FCM Push Notification
   if (ticket.pushToken) {
     sendPagerReadyPush(ticket.pushToken, {
       orderNumber: ticket.orderNumber,
@@ -532,6 +533,7 @@ const notifyCustomerTicket = async (db, pagerId, ticketId, tenant, io) => {
       branchName: ticket.branchName,
       ticketId: ticket.id,
       pagerId: ticket.pagerId,
+      pushPlatform: ticket.pushPlatform,
     }).catch((err) => console.warn("[PAGER APNS RE-NOTIFY]", err.message));
   }
 

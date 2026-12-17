@@ -219,6 +219,15 @@ const update = async (db, id, data) => {
     }
   });
 
+  if (typeof updatedData.isOpen === "boolean" && current.isOpen !== updated.isOpen) {
+    const notificationHooks = require("../../../services/notificationHooks.service");
+    notificationHooks.onBranchOpenToggled(updated, {
+      tenantId: current.tenantId || db.tenantId || null,
+      previousIsOpen: current.isOpen,
+      nextIsOpen: updated.isOpen,
+    }).catch(() => {});
+  }
+
   if (prepExtraTime !== undefined) {
     const extraVal = Number(prepExtraTime) || 0;
     await db.$executeRawUnsafe('UPDATE "Branch" SET "prepExtraTime" = $1 WHERE "id" = $2', extraVal, id).catch(() => null);

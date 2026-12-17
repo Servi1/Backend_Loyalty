@@ -92,7 +92,11 @@ const updateProfile = catchAsync(async (req, res) => {
   if (!targetTenantId) {
     return res.status(400).json({ success: false, message: "Tenant context is required" });
   }
-  const updated = await tenantsService.update(targetTenantId, req.body);
+  const payload = { ...req.body };
+  if (String(req.user?.role || "").toUpperCase() !== "SUPER_ADMIN") {
+    delete payload.bookingPolicy;
+  }
+  const updated = await tenantsService.update(targetTenantId, payload);
   res.json({ success: true, data: updated });
 });
 

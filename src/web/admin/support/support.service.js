@@ -170,6 +170,11 @@ const sendAdminMessage = async (ticketId, { text, attachments = [], senderName =
     }
   });
 
+  if (messageText) {
+    const notificationHooks = require("../../../services/notificationHooks.service");
+    notificationHooks.onSupportReplied(updatedTicket, { messageText }).catch(() => {});
+  }
+
   return { message, ticket: updatedTicket };
 };
 

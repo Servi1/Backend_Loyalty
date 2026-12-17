@@ -248,6 +248,48 @@ const getBranchScheduleSlots = async (db, branchId, dateStr, durationMin = 60, t
     }
   }
 
+  // Check active waiters with schedules on this branch
+  const targetDate = dateStr || new Date().toISOString().split("T")[0];
+  const dayOfWeek = new Date(`${targetDate}T12:00:00`).getDay();
+  const scheduledWaiters = await db.user.findMany({
+    where: {
+      branchId,
+      isActive: true,
+      role: "WAITER",
+      schedules: { some: {} },
+    },
+    include: {
+      schedules: { where: { dayOfWeek } },
+    },
+  });
+
+  const toMin = (tStr) => {
+    if (!tStr) return null;
+    const [h, m] = String(tStr).split(":").map(Number);
+    return Number.isNaN(h) ? null : h * 60 + (Number.isNaN(m) ? 0 : m);
+  };
+
+  const isWithinActiveWaiterShift = (slotStartMin) => {
+    if (scheduledWaiters.length === 0) return true; // No waiter shifts configured -> use branch hours
+    const slotEndMin = slotStartMin + duration;
+    return scheduledWaiters.some((w) =>
+      (w.schedules || []).some((s) => {
+        const sStart = toMin(s.startTime);
+        const sEnd = toMin(s.endTime);
+        if (sStart === null || sEnd === null) return false;
+        if (slotStartMin < sStart || slotEndMin > sEnd) return false;
+        if (s.breakStartTime && s.breakEndTime) {
+          const bStart = toMin(s.breakStartTime);
+          const bEnd = toMin(s.breakEndTime);
+          if (bStart !== null && bEnd !== null && slotStartMin < bEnd && slotEndMin > bStart) {
+            return false;
+          }
+        }
+        return true;
+      })
+    );
+  };
+
   // Generate time slot strings every durationMin minutes
   const slots = [];
   const startTotalMin = startHour * 60 + startMinute;
@@ -260,13 +302,14 @@ const getBranchScheduleSlots = async (db, branchId, dateStr, durationMin = 60, t
 
   for (let offset = 0; offset < totalMinutesDiff; offset += duration) {
     const totalMin = startTotalMin + offset;
-    const h = Math.floor((totalMin % (24 * 60)) / 60);
+    const modMin = totalMin % (24 * 60);
+    if (!isWithinActiveWaiterShift(modMin)) continue;
+    const h = Math.floor(modMin / 60);
     const m = totalMin % 60;
     slots.push(`${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`);
   }
 
   // Count existing PENDING/IN_PROGRESS orders booked at each slot on this date
-  const targetDate = dateStr || new Date().toISOString().split("T")[0];
   const existingOrders = await db.order.findMany({
     where: {
       branchId,

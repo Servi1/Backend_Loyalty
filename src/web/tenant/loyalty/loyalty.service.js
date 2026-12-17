@@ -376,6 +376,18 @@ const earnPoints = async (db, customerId, points, description, tenantId, opts = 
     if (points > 0) {
       pushPointsPassUpdate(customerId, targetTenantId).catch(() => {});
     }
+
+    const notificationHooks = require("../../../services/notificationHooks.service");
+    notificationHooks.onLoyaltyUpdated({
+      customerId,
+      tenantId: targetTenantId,
+      pointsDelta: Math.max(0, finalPointsToEarn),
+      stampsDelta: Math.max(0, earnedStampsCount),
+      newBalance: updatedWallet.points,
+      stampCount: updatedWallet.stamps,
+      maxStamps: Number(tenantObj?.stampsCount || 0),
+      suppressEarnPush: Boolean(opts.orderId),
+    }).catch(() => {});
   }
 
   return updatedWallet;
