@@ -621,6 +621,13 @@ const updateOrderStatus = async (db, orderId, status, tenantId, paymentMethod) =
   // Sync to super admin aggregated orders synchronously
   await syncToAggregatedOrder(db, tenantId, updated).catch(console.error);
 
+  const notificationHooks = require("../services/notificationHooks.service");
+  notificationHooks.onOrderStatusChanged(updated, {
+    previousStatus: currentStatus,
+    nextStatus: upperStatus,
+    tenantId,
+  }).catch(() => {});
+
   // Send iOS Live Activity APNs update if a token is registered for this order
   try {
     const apnsLiveActivity = require("../services/apnsLiveActivity.service");

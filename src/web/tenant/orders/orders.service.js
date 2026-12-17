@@ -953,9 +953,17 @@ const updateOrder = async (db, id, { staffId, staffName, selectedSlot, selectedS
   // Sync to aggregated order for Super Admin / POS view
   await syncToAggregatedOrder(db, tenantId, updated).catch(console.error);
 
+  const notificationHooks = require("../../../services/notificationHooks.service");
   if (status !== undefined) {
     await handleOrderStatusLoyalty(db, updated, status, tenantId);
     // Table status is adjusted manually only by branch manager or brand admin (auto-available logic removed)
+    notificationHooks.onOrderStatusChanged(updated, {
+      previousStatus: currentStatus,
+      nextStatus: String(status).toUpperCase(),
+      tenantId,
+    }).catch(() => {});
+  } else if (selectedSlot !== undefined || selectedSlotDate !== undefined || staffId !== undefined) {
+    notificationHooks.onBookingUpdatedByBrand(updated, { tenantId }).catch(() => {});
   }
 
   return updated;
@@ -1159,6 +1167,13 @@ const updateStatus = async (db, id, status, tenantId, notes) => {
   // Sync to super admin aggregated orders synchronously
   await syncToAggregatedOrder(db, tenantId, updated).catch(console.error);
 
+  const notificationHooks = require("../../../services/notificationHooks.service");
+  notificationHooks.onOrderStatusChanged(updated, {
+    previousStatus: currentStatus,
+    nextStatus,
+    tenantId,
+  }).catch(() => {});
+
   return updated;
 };
 
@@ -1248,6 +1263,11 @@ const replyToReview = async (db, orderId, reply) => {
     where: { id: orderId },
     data: { reviewReply: text || null },
   }).catch(() => {});
+
+  if (text) {
+    const notificationHooks = require("../../../services/notificationHooks.service");
+    notificationHooks.onReviewReplied(updated, { reply: text }).catch(() => {});
+  }
 
   return updated;
 };
