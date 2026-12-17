@@ -2490,18 +2490,7 @@ const rescheduleBooking = async (db, orderId, userId, { slot, slotDate } = {}, i
     } catch (_) {}
   }
 
-  const notificationHooks = require("../../services/notificationHooks.service");
-  const finalOrd = updatedTenantOrder || updatedMain;
-  notificationHooks.onOrderStatusChanged(finalOrd, {
-    previousStatus: mainOrder.status,
-    nextStatus: "CANCELLED",
-    tenantId: mainOrder.tenantId,
-  }).catch(() => {});
-  if (refund > 0) {
-    notificationHooks.onRefundIssued(finalOrd, { tenantId: mainOrder.tenantId, amount: refund }).catch(() => {});
-  }
-
-  return finalOrd;
+  return updatedTenantOrder || updatedMain;
 };
 
 const cancelBooking = async (db, orderId, userId, io = null) => {
@@ -2563,18 +2552,7 @@ const cancelBooking = async (db, orderId, userId, io = null) => {
     } catch (_) {}
   }
 
-  const notificationHooks = require("../../services/notificationHooks.service");
-  const finalOrd = updatedTenantOrder || updatedMain;
-  notificationHooks.onOrderStatusChanged(finalOrd, {
-    previousStatus: mainOrder.status,
-    nextStatus: "CANCELLED",
-    tenantId: mainOrder.tenantId,
-  }).catch(() => {});
-  if (refund > 0) {
-    notificationHooks.onRefundIssued(finalOrd, { tenantId: mainOrder.tenantId, amount: refund }).catch(() => {});
-  }
-
-  return finalOrd;
+  return updatedTenantOrder || updatedMain;
 };
 
 module.exports = {
