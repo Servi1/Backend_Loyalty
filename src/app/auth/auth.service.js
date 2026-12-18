@@ -152,6 +152,9 @@ const verifyOtp = async (rawPhone, code, tenantId = null) => {
     }
   }
 
+  const notificationHooks = require("../../services/notificationHooks.service");
+  notificationHooks.onCustomerSignIn(user, { isNewUser }).catch(() => {});
+
   return {
     token,
     isNewUser,
