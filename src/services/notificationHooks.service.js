@@ -475,6 +475,132 @@ async function onLoyaltyUpdated({
   }
 }
 
+async function onCustomerSignIn(user, { isNewUser = false } = {}) {
+  try {
+    if (!user?.id || isNewUser) return;
+    await engine.sendImmediateNotification({
+      customerId: user.id,
+      typeCode: "10.1",
+      entityType: "account",
+      entityId: user.id,
+    });
+  } catch (err) {
+    console.error("[NotificationHooks] onCustomerSignIn error:", err.message);
+  }
+}
+
+async function onCustomerContactChanged(userId) {
+  try {
+    if (!userId) return;
+    await engine.sendImmediateNotification({
+      customerId: userId,
+      typeCode: "10.2",
+      entityType: "account",
+      entityId: userId,
+    });
+  } catch (err) {
+    console.error("[NotificationHooks] onCustomerContactChanged error:", err.message);
+  }
+}
+
+async function wasSentRecently(customerId, typeCode, sinceDate) {
+  const existing = await mainPrisma.notificationLog.findFirst({
+    where: {
+      customerId,
+      typeCode,
+      result: { in: ["sent", "delivered"] },
+      createdAt: { gte: sinceDate },
+    },
+    select: { id: true },
+  });
+  return Boolean(existing);
+}
+
+async function runDailyLifecycleNotifications() {
+  try {
+    const now = new Date();
+    const riyadhStr = now.toLocaleString("en-US", { timeZone: "Asia/Riyadh" });
+    const riyadhNow = new Date(riyadhStr);
+    const curMonth = riyadhNow.getMonth();
+    const curDate = riyadhNow.getDate();
+    const curYear = riyadhNow.getFullYear();
+    const curHour = riyadhNow.getHours();
+
+    const users = await mainPrisma.appUser.findMany({
+      where: { isDelete: false, fcmToken: { not: null } },
+      select: {
+        id: true,
+        name: true,
+        dob: true,
+        createdAt: true,
+        orders: {
+          orderBy: { createdAt: "desc" },
+          take: 1,
+          select: { createdAt: true },
+        },
+      },
+      take: 1000,
+    });
+
+    const startOfYear = new Date(curYear, 0, 1);
+    const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    const sixtyDaysAgo = new Date(now.getTime() - 60 * 24 * 60 * 60 * 1000);
+    const epochZero = new Date(0);
+
+    for (const u of users) {
+      const ageDays = Math.floor((now.getTime() - new Date(u.createdAt).getTime()) / (24 * 60 * 60 * 1000));
+
+      // 4.6 Birthday missing (7+ days after sign-up)
+      if (!u.dob && ageDays >= 7 && ageDays <= 14) {
+        if (!(await wasSentRecently(u.id, "4.6", epochZero))) {
+          await engine.sendImmediateNotification({ customerId: u.id, typeCode: "4.6", entityType: "unfinished", entityId: u.id });
+        }
+      }
+
+      // 8.3 Birthday (10 AM+ Riyadh time on user's birthday)
+      if (u.dob && curHour >= 10) {
+        const d = new Date(u.dob);
+        if (d.getMonth() === curMonth && d.getDate() === curDate) {
+          if (!(await wasSentRecently(u.id, "8.3", startOfYear))) {
+            await engine.sendImmediateNotification({ customerId: u.id, typeCode: "8.3", entityType: "offers", entityId: u.id });
+          }
+        }
+      }
+
+      // 8.4 SERVI anniversary
+      const created = new Date(u.createdAt);
+      const years = curYear - created.getFullYear();
+      if (years >= 1 && created.getMonth() === curMonth && created.getDate() === curDate && curHour >= 10) {
+        if (!(await wasSentRecently(u.id, "8.4", startOfYear))) {
+          await engine.sendImmediateNotification({
+            customerId: u.id,
+            typeCode: "8.4",
+            entityType: "offers",
+            entityId: u.id,
+            varsEn: { years },
+            varsAr: { years },
+          });
+        }
+      }
+
+      // 8.5 / 8.6 Inactive 14 days / 30 days
+      const lastActivity = u.orders[0]?.createdAt ? new Date(u.orders[0].createdAt) : created;
+      const inactiveDays = Math.floor((now.getTime() - lastActivity.getTime()) / (24 * 60 * 60 * 1000));
+      if (inactiveDays >= 30) {
+        if (!(await wasSentRecently(u.id, "8.6", sixtyDaysAgo))) {
+          await engine.sendImmediateNotification({ customerId: u.id, typeCode: "8.6", entityType: "offers", entityId: u.id });
+        }
+      } else if (inactiveDays >= 14) {
+        if (!(await wasSentRecently(u.id, "8.5", thirtyDaysAgo))) {
+          await engine.sendImmediateNotification({ customerId: u.id, typeCode: "8.5", entityType: "offers", entityId: u.id });
+        }
+      }
+    }
+  } catch (err) {
+    console.error("[NotificationHooks] runDailyLifecycleNotifications error:", err.message);
+  }
+}
+
 module.exports = {
   onOrderPlaced,
   onOrderStatusChanged,
@@ -485,4 +611,7 @@ module.exports = {
   onSupportReplied,
   onBranchOpenToggled,
   onLoyaltyUpdated,
+  onCustomerSignIn,
+  onCustomerContactChanged,
+  runDailyLifecycleNotifications,
 };

@@ -98,6 +98,11 @@ const updateProfile = async (db, userId, { name, email, avatarUrl, cars, address
     include: { wallets: true },
   });
 
+  if (email !== undefined && email !== currentUser?.email) {
+    const notificationHooks = require("../../services/notificationHooks.service");
+    notificationHooks.onCustomerContactChanged(userId).catch(() => {});
+  }
+
   const ordersCount = db
     ? await db.order.count({
         where: { customerId: userId },
