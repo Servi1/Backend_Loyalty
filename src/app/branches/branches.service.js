@@ -6,42 +6,9 @@
  */
 
 const ApiError = require("../../utils/ApiError");
+const { isBranchOpenNow } = require("../../shared/branchHours");
 
-// Helper functions to parse and calculate dynamic isOpen and hours status
-const parseTimeToMinutes = (tStr) => {
-  if (!tStr) return 0;
-  const parts = tStr.trim().split(" ");
-  let [h, m] = parts[0].split(":").map(Number);
-  if (isNaN(h)) h = 0;
-  if (isNaN(m)) m = 0;
-  if (parts[1]) {
-    const period = parts[1].toUpperCase();
-    if (period === "PM" && h < 12) h += 12;
-    if (period === "AM" && h === 12) h = 0;
-  }
-  return h * 60 + m;
-};
-
-const checkIsOpen = (branch) => {
-  if (branch.isOpen === false) return false;
-  if (!branch.openingTime || !branch.closingTime) return true;
-
-  const openMin = parseTimeToMinutes(branch.openingTime);
-  const closeMin = parseTimeToMinutes(branch.closingTime);
-
-  if (openMin === closeMin) return true;
-
-  const now = new Date();
-  const saudiTimeStr = now.toLocaleTimeString("en-US", { timeZone: branch.timezone || "Asia/Riyadh", hour12: false });
-  const [hStr, mStr] = saudiTimeStr.split(":");
-  const nowMin = parseInt(hStr, 10) * 60 + parseInt(mStr, 10);
-
-  if (openMin < closeMin) {
-    return nowMin >= openMin && nowMin < closeMin;
-  } else {
-    return nowMin >= openMin || nowMin < closeMin;
-  }
-};
+const checkIsOpen = (branch) => isBranchOpenNow(branch).isOpen;
 
 const formatBranchHours = (branch) => {
   if (branch.openingTime && branch.closingTime) {
@@ -71,6 +38,7 @@ const getBranches = async (db) => {
       hours: true,
       openingTime: true,
       closingTime: true,
+      weeklySchedule: true,
       timezone: true,
       rating: true,
       ratingCount: true,
