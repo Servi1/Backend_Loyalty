@@ -595,9 +595,103 @@ async function runDailyLifecycleNotifications() {
           await engine.sendImmediateNotification({ customerId: u.id, typeCode: "8.5", entityType: "offers", entityId: u.id });
         }
       }
+
+      // 4.3 Reward order not placed (unused active coupon >= 1h old, no recent order)
+      const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000);
+      const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+      const unusedCoupon = await mainPrisma.earnedCoupon.findFirst({
+        where: { appUserId: u.id, status: "ACTIVE", createdAt: { lte: oneHourAgo } },
+        orderBy: { createdAt: "desc" },
+        select: { tenantId: true, title: true, createdAt: true },
+      }).catch(() => null);
+      if (unusedCoupon && (!u.orders[0]?.createdAt || new Date(u.orders[0].createdAt) < new Date(unusedCoupon.createdAt))) {
+        if (!(await wasSentRecently(u.id, "4.3", sevenDaysAgo))) {
+          await engine.sendImmediateNotification({
+            customerId: u.id,
+            typeCode: "4.3",
+            brandId: unusedCoupon.tenantId,
+            entityType: "unfinished",
+            entityId: u.id,
+            varsEn: { reward_name: unusedCoupon.title || "reward" },
+            varsAr: { reward_name: unusedCoupon.title || "مكافأتك" },
+          });
+        }
+      }
+
+      // 8.7 Lapsed regular (3+ orders at a brand, none in last 21 days) & 8.8 Usual-time reorder
+      const recentOrders = await mainPrisma.order.findMany({
+        where: { appUserId: u.id, status: "COMPLETED" },
+        orderBy: { createdAt: "desc" },
+        take: 25,
+        select: { tenantId: true, createdAt: true },
+      }).catch(() => []);
+      if (recentOrders.length >= 3) {
+        const byBrand = new Map();
+        for (const o of recentOrders) {
+          if (!o.tenantId) continue;
+          if (!byBrand.has(o.tenantId)) byBrand.set(o.tenantId, []);
+          byBrand.get(o.tenantId).push(new Date(o.createdAt));
+        }
+        const twentyOneDaysAgo = new Date(now.getTime() - 21 * 24 * 60 * 60 * 1000);
+        for (const [bId, dates] of byBrand.entries()) {
+          if (dates.length < 3) continue;
+          if (dates[0] <= twentyOneDaysAgo) {
+            if (!(await wasSentRecently(u.id, "8.7", thirtyDaysAgo))) {
+              await engine.sendImmediateNotification({ customerId: u.id, typeCode: "8.7", brandId: bId, entityType: "offers", entityId: bId });
+            }
+          } else if (dates[0].toDateString() !== now.toDateString()) {
+            const targetHour = (curHour + 1) % 24;
+            const sameHourCount = dates.filter((d) => {
+              const h = Number(d.toLocaleTimeString("en-GB", { timeZone: "Asia/Riyadh", hour: "2-digit", hour12: false }));
+              return h === targetHour;
+            }).length;
+            if (sameHourCount >= 2 && !(await wasSentRecently(u.id, "8.8", sevenDaysAgo))) {
+              await engine.sendImmediateNotification({ customerId: u.id, typeCode: "8.8", brandId: bId, entityType: "offers", entityId: bId });
+            }
+          }
+        }
+      }
     }
   } catch (err) {
     console.error("[NotificationHooks] runDailyLifecycleNotifications error:", err.message);
+  }
+}
+
+async function onAccountDeletionRequested(userId) {
+  try {
+    if (!userId) return;
+    await engine.sendImmediateNotification({
+      customerId: userId,
+      typeCode: "10.3",
+      entityType: "account",
+      entityId: userId,
+    });
+  } catch (err) {
+    console.error("[NotificationHooks] onAccountDeletionRequested error:", err.message);
+  }
+}
+
+async function onNewBrandLaunched(tenant) {
+  try {
+    if (!tenant?.id) return;
+    const users = await mainPrisma.appUser.findMany({
+      where: { isDelete: false, fcmToken: { not: null }, notifNearby: true },
+      select: { id: true },
+      take: 1000,
+    });
+    for (const u of users) {
+      await engine.sendImmediateNotification({
+        customerId: u.id,
+        typeCode: "7.6",
+        brandId: tenant.id,
+        entityType: "nearby",
+        entityId: tenant.id,
+        varsEn: { city: tenant.city || "your area" },
+        varsAr: { city: tenant.city || "منطقتك" },
+      });
+    }
+  } catch (err) {
+    console.error("[NotificationHooks] onNewBrandLaunched error:", err.message);
   }
 }
 
@@ -613,5 +707,7 @@ module.exports = {
   onLoyaltyUpdated,
   onCustomerSignIn,
   onCustomerContactChanged,
+  onAccountDeletionRequested,
+  onNewBrandLaunched,
   runDailyLifecycleNotifications,
 };
