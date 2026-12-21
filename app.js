@@ -128,6 +128,8 @@ tenantRouter.get("/info", async (req, res, next) => {
     const kdsCount = await req.tenantDb.kdsDevice.count();
     const qrCashierCount = await req.tenantDb.qrCashier.count();
     const cdsCount = req.tenantDb.cdsDevice ? await req.tenantDb.cdsDevice.count().catch(() => 0) : 0;
+    const pagerRows = await req.tenantDb.$queryRawUnsafe('SELECT COUNT(*)::int AS c FROM "Pager"').catch(() => [{ c: 0 }]);
+    const pagerCount = Number(pagerRows?.[0]?.c || 0);
 
     const marketSetting = await mainPrisma.systemSetting.findUnique({
       where: { key: "marketEnabled" }
@@ -147,7 +149,8 @@ tenantRouter.get("/info", async (req, res, next) => {
         activeBranchesCount: branchCount,
         activeKdsCount: kdsCount,
         activeCdsCount: cdsCount,
-        activeQrCashiersCount: qrCashierCount
+        activeQrCashiersCount: qrCashierCount,
+        activePagersCount: pagerCount
       }
     });
   } catch (err) {
@@ -163,7 +166,7 @@ tenantRouter.post("/market/buy", authenticate, authorize("ADMIN", "BRAND_MANAGER
     if (globalMarketEnabled === false) {
       return next(new ApiError(403, "Market purchases are deactivated globally. Please contact system support."));
     }
-    const { addPosCount, addTableCount, addBranchCount, addKdsCount, addCdsCount, addQrCashierCount } = req.body;
+    const { addPosCount, addTableCount, addBranchCount, addKdsCount, addCdsCount, addQrCashierCount, addPagerCount } = req.body;
     const tenantId = req.tenantId;
 
     const currentTenant = await mainPrisma.tenant.findUnique({ where: { id: tenantId } });
@@ -175,8 +178,9 @@ tenantRouter.post("/market/buy", authenticate, authorize("ADMIN", "BRAND_MANAGER
     const kdsInc = Math.max(0, Number(addKdsCount) || 0);
     const cdsInc = Math.max(0, Number(addCdsCount) || 0);
     const qrCashierInc = Math.max(0, Number(addQrCashierCount) || 0);
+    const pagerInc = Math.max(0, Number(addPagerCount) || 0);
 
-    if (posInc === 0 && tableInc === 0 && branchInc === 0 && kdsInc === 0 && cdsInc === 0 && qrCashierInc === 0) {
+    if (posInc === 0 && tableInc === 0 && branchInc === 0 && kdsInc === 0 && cdsInc === 0 && qrCashierInc === 0 && pagerInc === 0) {
       return next(new ApiError(400, "At least one valid slot quantity increment must be specified"));
     }
 
@@ -188,7 +192,8 @@ tenantRouter.post("/market/buy", authenticate, authorize("ADMIN", "BRAND_MANAGER
         branchLimit: { increment: branchInc },
         kdsQuantity: { increment: kdsInc },
         cdsQuantity: { increment: cdsInc },
-        qrCashierQuantity: { increment: qrCashierInc }
+        qrCashierQuantity: { increment: qrCashierInc },
+        pagerQuantity: { increment: pagerInc }
       }
     });
 
@@ -220,7 +225,8 @@ tenantRouter.post("/market/buy", authenticate, authorize("ADMIN", "BRAND_MANAGER
       { serviceType: "branch", quantity: branchInc, priceKey: "priceBranch", defaultPrice: 19.0, label: "Branch Location" },
       { serviceType: "kds", quantity: kdsInc, priceKey: "priceKds", defaultPrice: 19.0, label: "KDS Screen" },
       { serviceType: "cds", quantity: cdsInc, priceKey: "priceCds", defaultPrice: 9.0, label: "CDS Screen" },
-      { serviceType: "qr_cashier", quantity: qrCashierInc, priceKey: "priceQrCashier", defaultPrice: 9.0, label: "QR Cashier" }
+      { serviceType: "qr_cashier", quantity: qrCashierInc, priceKey: "priceQrCashier", defaultPrice: 9.0, label: "QR Cashier" },
+      { serviceType: "pager", quantity: pagerInc, priceKey: "pricePager", defaultPrice: 19.0, label: "Digital Pager" }
     ];
 
     for (const p of purchases) {
@@ -259,6 +265,8 @@ tenantRouter.post("/market/buy", authenticate, authorize("ADMIN", "BRAND_MANAGER
     const kdsCount = await req.tenantDb.kdsDevice.count();
     const qrCashierCount = await req.tenantDb.qrCashier.count();
     const cdsCount = req.tenantDb.cdsDevice ? await req.tenantDb.cdsDevice.count().catch(() => 0) : 0;
+    const pagerRows = await req.tenantDb.$queryRawUnsafe('SELECT COUNT(*)::int AS c FROM "Pager"').catch(() => [{ c: 0 }]);
+    const pagerCount = Number(pagerRows?.[0]?.c || 0);
 
     res.json({
       success: true,
@@ -270,7 +278,8 @@ tenantRouter.post("/market/buy", authenticate, authorize("ADMIN", "BRAND_MANAGER
         activeBranchesCount: branchCount,
         activeKdsCount: kdsCount,
         activeCdsCount: cdsCount,
-        activeQrCashiersCount: qrCashierCount
+        activeQrCashiersCount: qrCashierCount,
+        activePagersCount: pagerCount
       }
     });
   } catch (error) {

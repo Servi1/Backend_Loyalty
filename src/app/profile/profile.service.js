@@ -171,6 +171,9 @@ const deleteAccount = async (db, userId) => {
     }
   }
 
+  const notificationHooks = require("../../services/notificationHooks.service");
+  await notificationHooks.onAccountDeletionRequested(userId).catch(() => {});
+
   // Soft-delete: clear all personal details but keep phone so they can be blocked on future logins
   await mainPrisma.appUser.update({
     where: { id: userId },

@@ -199,7 +199,7 @@ const getBranchScheduleSlots = async (db, branchId, dateStr, durationMin = 60, t
   const duration = parseInt(durationMin, 10) || 60;
   const branch = await db.branch.findUnique({
     where: { id: branchId },
-    select: { hours: true, openingTime: true, closingTime: true }
+    select: { hours: true, openingTime: true, closingTime: true, weeklySchedule: true }
   });
 
   // Try to parse business hours
@@ -290,23 +290,26 @@ const getBranchScheduleSlots = async (db, branchId, dateStr, durationMin = 60, t
     );
   };
 
-  // Generate time slot strings every durationMin minutes
+  // Generate time slot strings every durationMin minutes across all day windows
+  const { getScheduleWindowsForDate } = require("../../shared/branchHours");
+  const windows = getScheduleWindowsForDate(branch, targetDate);
   const slots = [];
-  const startTotalMin = startHour * 60 + startMinute;
-  let endTotalMin = endHour * 60 + endMinute;
-  if (endTotalMin < startTotalMin) {
-    // handles overnight branches if any (e.g. 10pm to 2am)
-    endTotalMin += 24 * 60;
-  }
-  const totalMinutesDiff = endTotalMin - startTotalMin;
+  const seenSlots = new Set();
 
-  for (let offset = 0; offset < totalMinutesDiff; offset += duration) {
-    const totalMin = startTotalMin + offset;
-    const modMin = totalMin % (24 * 60);
-    if (!isWithinActiveWaiterShift(modMin)) continue;
-    const h = Math.floor(modMin / 60);
-    const m = totalMin % 60;
-    slots.push(`${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`);
+  for (const win of windows) {
+    const totalMinutesDiff = win.endMin - win.startMin;
+    for (let offset = 0; offset < totalMinutesDiff; offset += duration) {
+      const totalMin = win.startMin + offset;
+      const modMin = totalMin % (24 * 60);
+      if (!isWithinActiveWaiterShift(modMin)) continue;
+      const h = Math.floor(modMin / 60);
+      const m = totalMin % 60;
+      const timeStr = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+      if (!seenSlots.has(timeStr)) {
+        seenSlots.add(timeStr);
+        slots.push(timeStr);
+      }
+    }
   }
 
   // Count existing PENDING/IN_PROGRESS orders booked at each slot on this date
