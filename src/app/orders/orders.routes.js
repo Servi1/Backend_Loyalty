@@ -10,6 +10,7 @@
 
 const { Router } = require("express");
 const ctrl = require("./orders.controller");
+const upload = require("../../middlewares/uploadMiddleware");
 const { authenticateAppUser } = require("../middlewares/appAuth.middleware");
 const { requireAppTenant } = require("../middlewares/appTenant.middleware");
 
@@ -22,6 +23,12 @@ router.use(authenticateAppUser);
 
 router.post("/", requireAppTenant, ctrl.place);
 router.post("/validate-coupon", requireAppTenant, ctrl.validateCoupon);
+router.post(
+  "/review-photos",
+  (req, _res, next) => { req.uploadDir = "reviews"; next(); },
+  upload.array("photos", 4),
+  ctrl.uploadReviewPhotos
+);
 router.get("/", ctrl.myOrders);
 router.get("/:orderId", ctrl.getOne);
 router.post("/:orderId/pay", ctrl.payOrder);

@@ -129,15 +129,25 @@ async function sendPagerReadyPush(deviceToken, { orderNumber, brandName, branchN
       if (!firebaseConfig.firebaseInitialized) {
         return { sent: false, reason: "Firebase not initialized" };
       }
-      await firebaseConfig.sendPushToUser(deviceToken, {
-        title,
-        body,
+      await firebaseConfig.admin.messaging().send({
+        token: deviceToken,
+        notification: { title, body },
         data: {
           type: "PAGER_READY",
           opensScreen: "Pager",
           ticketId: String(ticketId || ""),
           pagerId: String(pagerId || ""),
           orderNumber: String(orderNumber || ""),
+        },
+        android: {
+          priority: "high",
+          notification: {
+            channelId: "pager",
+            sound: "servi_ready",
+            priority: "max",
+            defaultVibrateTimings: false,
+            vibrateTimingsMillis: [0, 400, 180, 400, 180, 700],
+          },
         },
       });
       return { sent: true, channel: "fcm" };
@@ -154,6 +164,7 @@ async function sendPagerReadyPush(deviceToken, { orderNumber, brandName, branchN
   return sendApnsPush(deviceToken, {
     title,
     body,
+    sound: process.env.APNS_PAGER_SOUND || "servi-ready.caf",
     bundleId,
     data: {
       type: "PAGER_READY",

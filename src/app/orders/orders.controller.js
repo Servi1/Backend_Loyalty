@@ -264,6 +264,15 @@ const cancelBooking = catchAsync(async (req, res) => {
   res.json({ success: true, data: order });
 });
 
+const uploadReviewPhotos = catchAsync(async (req, res) => {
+  const files = Array.isArray(req.files) ? req.files : [];
+  if (files.length === 0) {
+    return res.status(400).json({ success: false, message: "No review photos uploaded" });
+  }
+  const urls = files.slice(0, 4).map((file) => `/uploads/reviews/${file.filename}`);
+  res.json({ success: true, data: { urls }, urls });
+});
+
 const submitReview = catchAsync(async (req, res) => {
   const photos = Array.isArray(req.body?.photos) ? req.body.photos.filter(Boolean).slice(0, 4) : [];
   const order = await ordersService.submitReview(
@@ -295,5 +304,6 @@ module.exports = {
   notifyArrived,
   rescheduleBooking,
   cancelBooking,
+  uploadReviewPhotos,
   submitReview,
 };
