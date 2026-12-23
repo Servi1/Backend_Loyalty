@@ -310,10 +310,19 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
     throw new ApiError(400, "Order must contain at least one item");
   }
 
+  // Guest checkout (/orders/public) cannot use loyalty points or free reward coupons
+  if (!userId && (paymentMethod === "free_reward" || paymentMethod === "points")) {
+    throw new ApiError(403, "Please sign in to redeem loyalty points or reward coupons.");
+  }
+
   // Validate coupon if provided or if paymentMethod is free_reward
   let validatedCoupon = null;
   let isFreeRewardOrder = paymentMethod === "free_reward";
   const rawCouponCode = couponCode || coupon || rewardCouponCode;
+
+  if (isFreeRewardOrder && (!rawCouponCode || !String(rawCouponCode).trim())) {
+    throw new ApiError(400, "A valid reward coupon code is required for free reward orders.");
+  }
 
   if (rawCouponCode || isFreeRewardOrder) {
     if (rawCouponCode) {
@@ -330,12 +339,13 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
       });
 
       if (validatedCoupon) {
-        // Allow recent duplicate requests within 10 seconds to succeed gracefully
-        const isRecentDuplicate = validatedCoupon.isUsed && validatedCoupon.usedAt && (Date.now() - new Date(validatedCoupon.usedAt).getTime() < 10000);
+        if (validatedCoupon.appUserId && userId && validatedCoupon.appUserId !== userId) {
+          throw new ApiError(403, "This reward coupon belongs to another customer.");
+        }
         if (validatedCoupon.status === "PROCESSING") {
           throw new ApiError(400, `Reward coupon code ${cleanCode} is currently being processed in an active order.`);
         }
-        if ((validatedCoupon.isUsed || validatedCoupon.status === "USED") && !isRecentDuplicate) {
+        if (validatedCoupon.isUsed || validatedCoupon.status === "USED") {
           throw new ApiError(400, `Reward coupon code ${cleanCode} has already been redeemed.`);
         }
         if (validatedCoupon.expiresAt && new Date(validatedCoupon.expiresAt) < new Date()) {
@@ -344,57 +354,34 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
         isFreeRewardOrder = true;
       } else {
         // Fallback check tenant database Coupon table
-        try {
-          const tenantCoupon = await db.coupon.findFirst({
-            where: { code: cleanCode, isActive: true }
-          });
+        const tenantCoupon = await db.coupon.findFirst({
+          where: { code: cleanCode, isActive: true }
+        });
 
-          if (tenantCoupon) {
-            const currentChannel = tableId ? "qr_table" : (qrCashierId ? "qr_cashier" : (body.posUnit ? "pos" : "servi_app"));
-            await validateAndComputeTenantCoupon({
-              db,
-              tenantCoupon,
-              cleanCode,
-              branchId,
-              subtotal: 0, // minOrderAmount & discountAmount are re-checked after orderItems are resolved
-              currentChannel,
-              userId,
-              tenantId,
-            }).catch((err) => {
-              // Ignore minOrderAmount here before subtotal is computed; re-validated below
-              if (!err.message?.includes("Minimum order amount")) {
-                throw err;
-              }
-            });
-            validatedCoupon = { ...tenantCoupon, isTenantCoupon: true };
-            if (paymentMethod === "free_reward") {
-              isFreeRewardOrder = true;
+        if (tenantCoupon) {
+          const currentChannel = tableId ? "qr_table" : (qrCashierId ? "qr_cashier" : (body.posUnit ? "pos" : "servi_app"));
+          await validateAndComputeTenantCoupon({
+            db,
+            tenantCoupon,
+            cleanCode,
+            branchId,
+            subtotal: 0, // minOrderAmount & discountAmount are re-checked after orderItems are resolved
+            currentChannel,
+            userId,
+            tenantId,
+          }).catch((err) => {
+            // Ignore minOrderAmount here before subtotal is computed; re-validated below
+            if (!err.message?.includes("Minimum order amount")) {
+              throw err;
             }
-          } else if (paymentMethod === "free_reward") {
-            console.warn(`[APP ORDER] Reward coupon code ${cleanCode} not found in DB registry. Accepting free reward order.`);
-            isFreeRewardOrder = true;
-          } else {
-            throw new ApiError(400, `Coupon code ${cleanCode} is invalid or inactive.`);
-          }
-        } catch (err) {
-          if (err instanceof ApiError) throw err;
+          });
+          validatedCoupon = { ...tenantCoupon, isTenantCoupon: true };
           if (paymentMethod === "free_reward") {
             isFreeRewardOrder = true;
           }
+        } else {
+          throw new ApiError(400, `Coupon code ${cleanCode} is invalid or inactive.`);
         }
-      }
-    } else if (isFreeRewardOrder && userId && tenantId) {
-      const pendingStampCoupon = await mainPrisma.earnedCoupon.findFirst({
-        where: {
-          appUserId: userId,
-          tenantId,
-          isUsed: false,
-          status: "PROCESSING",
-          expiresAt: { gt: new Date() },
-        },
-      });
-      if (pendingStampCoupon) {
-        throw new ApiError(400, `Reward coupon code ${pendingStampCoupon.code} is currently being processed in an active order.`);
       }
     }
   }
@@ -1235,7 +1222,26 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
       quantity: i.quantity,
     }));
 
-  const order = await db.$transaction(async (tx) => {
+  // Atomically claim EarnedCoupon before creating order to prevent double-spend race conditions
+  let claimedEarnedCouponId = null;
+  if (validatedCoupon && !validatedCoupon.isTenantCoupon) {
+    const claimRes = await mainPrisma.earnedCoupon.updateMany({
+      where: {
+        id: validatedCoupon.id,
+        isUsed: false,
+        status: { notIn: ["USED", "PROCESSING"] },
+      },
+      data: { status: "PROCESSING" },
+    });
+    if (claimRes.count !== 1) {
+      throw new ApiError(400, `Reward coupon code ${validatedCoupon.code} has already been redeemed or is being processed.`);
+    }
+    claimedEarnedCouponId = validatedCoupon.id;
+  }
+
+  let order;
+  try {
+    order = await db.$transaction(async (tx) => {
     // Prevent double booking with transaction-level advisory locks
     if (tableId && selectedSlot && selectedSlotDate) {
       const tableLockKey = `slot_tbl_${branchId}_${tableId}_${selectedSlotDate}_${selectedSlot}`;
@@ -1398,6 +1404,15 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
 
     return createdOrder;
   });
+  } catch (txErr) {
+    if (claimedEarnedCouponId) {
+      await mainPrisma.earnedCoupon.updateMany({
+        where: { id: claimedEarnedCouponId, status: "PROCESSING", orderId: null },
+        data: { status: "ACTIVE" },
+      }).catch(() => {});
+    }
+    throw txErr;
+  }
 
   // Mark redeemed coupon unusable and deduct stamps if coupon was supplied
   if (discountId) {

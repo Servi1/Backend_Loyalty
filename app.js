@@ -184,6 +184,19 @@ tenantRouter.post("/market/buy", authenticate, authorize("ADMIN", "BRAND_MANAGER
       return next(new ApiError(400, "At least one valid slot quantity increment must be specified"));
     }
 
+    if (pagerInc > 0) {
+      const currentBranchesCount = await req.tenantDb.branch.count();
+      const nextPagerTotal = Number(currentTenant.pagerQuantity || 0) + pagerInc;
+      if (nextPagerTotal > currentBranchesCount) {
+        return next(
+          new ApiError(
+            400,
+            `Only 1 pager per branch is allowed. You currently have ${currentBranchesCount} branch(es) and ${currentTenant.pagerQuantity || 0} pager slot(s).`
+          )
+        );
+      }
+    }
+
     const updated = await mainPrisma.tenant.update({
       where: { id: tenantId },
       data: {

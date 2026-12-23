@@ -9,6 +9,7 @@
  */
 
 const { Router } = require("express");
+const rateLimit = require("express-rate-limit");
 const ctrl = require("./orders.controller");
 const upload = require("../../middlewares/uploadMiddleware");
 const { authenticateAppUser } = require("../middlewares/appAuth.middleware");
@@ -16,8 +17,19 @@ const { requireAppTenant } = require("../middlewares/appTenant.middleware");
 
 const router = Router();
 
+const publicOrderLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many orders submitted. Please wait a minute before trying again.",
+  },
+});
+
 // Public checkout for guest ordering via QR code
-router.post("/public", requireAppTenant, ctrl.placePublic);
+router.post("/public", publicOrderLimiter, requireAppTenant, ctrl.placePublic);
 
 router.use(authenticateAppUser);
 
