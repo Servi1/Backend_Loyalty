@@ -418,67 +418,74 @@ const redeemPoints = async (db, customerId, points, description, tenantId, opts 
   const customer = await mainPrisma.appUser.findUnique({ where: { id: customerId } });
   if (!customer) throw new ApiError(404, "Customer not found");
 
-  let wallet = await mainPrisma.wallet.findFirst({
+  const wallet = await mainPrisma.wallet.findFirst({
     where: { appUserId: customerId, tenantId: targetTenantId || null },
   });
   if (!wallet) throw new ApiError(404, "Wallet not found for this brand");
-  if (wallet.points < points) throw new ApiError(400, `Insufficient points for this brand. Order requires ${points} pts, but available balance is ${wallet.points} pts.`);
 
-  // Enforce Tier Daily Redemption Cap
   const customerTier = getCustomerTierDetails(customer, wallet, tenantTiers);
 
   if (customerTier.dailyCapType === "blocked" || customerTier.dailyCap === 0) {
     throw new ApiError(400, `Point redemption is blocked for ${customerTier.name} tier.`);
   }
 
-  if (customerTier.dailyCapType === "capped" && Number(customerTier.dailyCap) > 0) {
-    const startOfDay = new Date();
-    startOfDay.setHours(0, 0, 0, 0);
+  const txResult = await mainPrisma.$transaction(async (tx) => {
+    // Lock wallet row to prevent concurrent point overspending & daily cap race conditions
+    await tx.$queryRaw`SELECT id FROM "Wallet" WHERE id = ${wallet.id} FOR UPDATE`;
 
-    const todayRedeemTxs = await mainPrisma.walletTransaction.aggregate({
-      _sum: { points: true },
-      where: {
-        walletId: wallet.id,
-        points: { lt: 0 },
-        createdAt: { gte: startOfDay },
-      },
-    });
-
-    const redeemedToday = Math.abs(todayRedeemTxs._sum.points || 0);
-    const dailyCap = Number(customerTier.dailyCap);
-    const remainingRedeemCap = Math.max(0, dailyCap - redeemedToday);
-
-    if (remainingRedeemCap <= 0) {
-      throw new ApiError(400, `Daily redemption cap of ${dailyCap} pts reached for ${customerTier.name} tier.`);
+    const lockedWallet = await tx.wallet.findUnique({ where: { id: wallet.id } });
+    if (!lockedWallet) throw new ApiError(404, "Wallet not found for this brand");
+    if (lockedWallet.points < points) {
+      throw new ApiError(400, `Insufficient points for this brand. Order requires ${points} pts, but available balance is ${lockedWallet.points} pts.`);
     }
 
-    if (points > remainingRedeemCap) {
-      throw new ApiError(400, `Cannot redeem ${points} pts. Your remaining daily redemption cap for ${customerTier.name} tier is ${remainingRedeemCap} pts.`);
+    // Enforce Tier Daily Redemption Cap inside the locked transaction
+    if (customerTier.dailyCapType === "capped" && Number(customerTier.dailyCap) > 0) {
+      const startOfDay = new Date();
+      startOfDay.setHours(0, 0, 0, 0);
+
+      const todayRedeemTxs = await tx.walletTransaction.aggregate({
+        _sum: { points: true },
+        where: {
+          walletId: wallet.id,
+          points: { lt: 0 },
+          createdAt: { gte: startOfDay },
+        },
+      });
+
+      const redeemedToday = Math.abs(todayRedeemTxs._sum.points || 0);
+      const dailyCap = Number(customerTier.dailyCap);
+      const remainingRedeemCap = Math.max(0, dailyCap - redeemedToday);
+
+      if (remainingRedeemCap <= 0) {
+        throw new ApiError(400, `Daily redemption cap of ${dailyCap} pts reached for ${customerTier.name} tier.`);
+      }
+
+      if (points > remainingRedeemCap) {
+        throw new ApiError(400, `Cannot redeem ${points} pts. Your remaining daily redemption cap for ${customerTier.name} tier is ${remainingRedeemCap} pts.`);
+      }
     }
-  }
 
-  // Prevent duplicate points redemption for the exact same order
-  if (opts.orderId || opts.orderNumber) {
-    const existingRedeemTx = await mainPrisma.walletTransaction.findFirst({
-      where: {
-        walletId: wallet.id,
-        points: { lt: 0 },
-        OR: [
-          opts.orderId ? { orderId: opts.orderId } : undefined,
-          opts.orderNumber ? { orderNumber: opts.orderNumber } : undefined,
-          opts.orderNumber ? { description: { contains: opts.orderNumber } } : undefined,
-        ].filter(Boolean),
-      },
-    });
+    // Prevent duplicate points redemption for the exact same order
+    if (opts.orderId || opts.orderNumber) {
+      const existingRedeemTx = await tx.walletTransaction.findFirst({
+        where: {
+          walletId: wallet.id,
+          points: { lt: 0 },
+          OR: [
+            opts.orderId ? { orderId: opts.orderId } : undefined,
+            opts.orderNumber ? { orderNumber: opts.orderNumber } : undefined,
+            opts.orderNumber ? { description: { contains: opts.orderNumber } } : undefined,
+          ].filter(Boolean),
+        },
+      });
 
-    if (existingRedeemTx) {
-      console.log(`[LOYALTY] Points redemption skipped: Points already redeemed for order ${opts.orderNumber || opts.orderId}`);
-      return wallet;
+      if (existingRedeemTx) {
+        console.log(`[LOYALTY] Points redemption skipped: Points already redeemed for order ${opts.orderNumber || opts.orderId}`);
+        return { skipped: true, wallet: lockedWallet };
+      }
     }
-  }
 
-  const updatedWallet = await mainPrisma.$transaction(async (tx) => {
-    // Atomic conditional decrement: prevents race conditions and negative balance
     const updateResult = await tx.wallet.updateMany({
       where: {
         id: wallet.id,
@@ -504,8 +511,15 @@ const redeemPoints = async (db, customerId, points, description, tenantId, opts 
       },
     });
 
-    return tx.wallet.findUnique({ where: { id: wallet.id } });
+    const updated = await tx.wallet.findUnique({ where: { id: wallet.id } });
+    return { skipped: false, wallet: updated };
   });
+
+  if (txResult.skipped) {
+    return txResult.wallet;
+  }
+
+  const updatedWallet = txResult.wallet;
 
   if (points > 0 && targetTenantId) {
     const { pushPointsPassUpdate } = require("../../../services/appleWallet.service");

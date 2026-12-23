@@ -52,6 +52,7 @@ const sendOtp = async (rawPhone) => {
     where: { phone, verified: false },
     data: { verified: true },
   });
+  failedOtpAttempts.delete(phone);
 
   // Generate real numeric 4-digit code
   const code = generateRandomOtp(4);
@@ -70,6 +71,11 @@ const sendOtp = async (rawPhone) => {
     bypassCode,
   };
 };
+
+// Track failed OTP attempts per phone (10-min TTL, max 5 wrong tries)
+const failedOtpAttempts = new Map();
+const MAX_OTP_ATTEMPTS = 5;
+const OTP_ATTEMPT_WINDOW_MS = 10 * 60 * 1000;
 
 // ─── verifyOtp ───────────────────────────────────────────────────────────────
 
@@ -90,8 +96,22 @@ const verifyOtp = async (rawPhone, code, tenantId = null) => {
   });
 
   if (!otp && !isBypass) {
+    const now = Date.now();
+    const entry = failedOtpAttempts.get(phone);
+    const nextCount = entry && entry.resetAt > now ? entry.count + 1 : 1;
+    if (nextCount >= MAX_OTP_ATTEMPTS) {
+      failedOtpAttempts.delete(phone);
+      await mainPrisma.otp.updateMany({
+        where: { phone, verified: false },
+        data: { verified: true },
+      }).catch(() => {});
+      throw new ApiError(429, "Too many failed OTP attempts. Please request a new OTP.");
+    }
+    failedOtpAttempts.set(phone, { count: nextCount, resetAt: now + OTP_ATTEMPT_WINDOW_MS });
     throw new ApiError(400, "Invalid or expired OTP");
   }
+
+  failedOtpAttempts.delete(phone);
 
   // Mark as consumed if found in DB
   if (otp) {
