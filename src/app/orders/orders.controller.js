@@ -294,9 +294,39 @@ const validateCoupon = catchAsync(async (req, res) => {
   res.json({ success: true, data });
 });
 
+const getPublicOne = catchAsync(async (req, res) => {
+  const { orderId } = req.params;
+  const order = await req.tenantDb.order.findFirst({
+    where: {
+      OR: [{ id: orderId }, { orderNumber: orderId }],
+    },
+    select: {
+      id: true,
+      orderNumber: true,
+      status: true,
+      type: true,
+      total: true,
+      paidNow: true,
+      balanceDue: true,
+      payMode: true,
+      paymentMethod: true,
+      branchId: true,
+      tableId: true,
+      createdAt: true,
+      table: { select: { id: true, label: true } },
+      branch: { select: { id: true, name: true, nameAr: true } },
+    },
+  });
+  if (!order) {
+    return res.status(404).json({ success: false, message: "Order not found" });
+  }
+  res.json({ success: true, data: order });
+});
+
 module.exports = {
   place,
   placePublic,
+  getPublicOne,
   validateCoupon,
   myOrders,
   getOne,

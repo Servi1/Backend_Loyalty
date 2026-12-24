@@ -121,6 +121,9 @@ const getOne = catchAsync(async (req, res) => {
         ordersEnabled: req.tenant.ordersEnabled
       },
       tenantSettings: {
+        name: req.tenant.name,
+        nameAr: req.tenant.nameAr,
+        category: req.tenant.category,
         logoUrl: getAppImageURL(req.tenant.logoUrl),
         bannerUrl: getAppImageURL(req.tenant.bannerUrl),
         bannerUrl2: getAppImageURL(req.tenant.bannerUrl2),
@@ -318,6 +321,42 @@ const getBranchPager = catchAsync(async (req, res) => {
   });
 });
 
-module.exports = { getAll, getOne, getBranchPager, getStaff, getStaffSlots, getScheduleSlots, getBranchDiscounts, resolveQrToken, encodeQrTokenEndpoint };
+const requestTableService = catchAsync(async (req, res) => {
+  const { tableId } = req.params;
+  const type = String(req.body?.type || "call").toLowerCase();
+  const allowed = ["call", "bill", "water", "help"];
+  if (!allowed.includes(type)) {
+    return res.status(400).json({ success: false, message: "Invalid table request type" });
+  }
+  const table = await req.tenantDb.table.findUnique({
+    where: { id: tableId },
+    select: { id: true, label: true, branchId: true },
+  });
+  if (!table) {
+    return res.status(404).json({ success: false, message: "Table not found" });
+  }
+  try {
+    const io = req.app.get("io");
+    if (io) {
+      const payload = {
+        tableId: table.id,
+        tableLabel: table.label,
+        branchId: table.branchId,
+        tenantId: req.tenantId || null,
+        type,
+        createdAt: new Date().toISOString(),
+      };
+      io.to(`branch:${table.branchId}`).emit("table:request", payload);
+      if (req.tenantId) {
+        io.to(`tenant:${req.tenantId}`).emit("table:request", payload);
+      }
+    }
+  } catch (err) {
+    console.error("[TABLE REQUEST] Socket emit failed:", err.message);
+  }
+  res.json({ success: true, data: { ok: true, tableId: table.id, type } });
+});
+
+module.exports = { getAll, getOne, getBranchPager, getStaff, getStaffSlots, getScheduleSlots, getBranchDiscounts, resolveQrToken, encodeQrTokenEndpoint, requestTableService };
 
 
