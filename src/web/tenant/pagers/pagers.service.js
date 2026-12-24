@@ -449,7 +449,11 @@ const updateTicketStatus = async (db, mainClient, pagerId, ticketId, body, tenan
         ticketId: ticket.id,
         pagerId: ticket.pagerId,
         pushPlatform: ticket.pushPlatform,
-      }).catch((err) => console.warn("[PAGER APNS NOTICE]", err.message));
+      })
+        .then((res) => {
+          if (res && !res.sent) console.warn("[PAGER PUSH FAILED]", res);
+        })
+        .catch((err) => console.warn("[PAGER APNS NOTICE]", err.message));
     }
   } else if (targetStatus === "COLLECTED") {
     if (ticket.status !== "READY") {
@@ -534,7 +538,11 @@ const notifyCustomerTicket = async (db, pagerId, ticketId, tenant, io) => {
       ticketId: ticket.id,
       pagerId: ticket.pagerId,
       pushPlatform: ticket.pushPlatform,
-    }).catch((err) => console.warn("[PAGER APNS RE-NOTIFY]", err.message));
+    })
+      .then((res) => {
+        if (res && !res.sent) console.warn("[PAGER PUSH RE-NOTIFY FAILED]", res);
+      })
+      .catch((err) => console.warn("[PAGER APNS RE-NOTIFY]", err.message));
   }
 
   const updatedTicket = { ...ticket, reNotified: true, reNotifiedAt: new Date().toISOString() };

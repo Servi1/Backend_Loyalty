@@ -607,7 +607,7 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
     }
   }
 
-  if (!isDineIn && branch.qrEnabled === false) {
+  if (isQrCashier && branch.qrEnabled === false) {
     throw new ApiError(403, "Mobile ordering is currently disabled for this branch.");
   }
 
@@ -866,7 +866,10 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
     }
   }
 
-  const vatRate = tenant?.vatPercentage !== undefined ? Number(tenant.vatPercentage) : 15.0;
+  const vatRate =
+    tenant?.vatPercentage !== undefined && tenant?.vatPercentage !== null
+      ? Number(tenant.vatPercentage)
+      : 15.0;
   const discountedSubtotal = Math.max(0, Number((subtotal - appliedDiscountAmount).toFixed(2)));
   const vatAmount = Number((discountedSubtotal * (vatRate / 100)).toFixed(2));
   const calculatedTotalWithVat = Number((discountedSubtotal + vatAmount).toFixed(2));

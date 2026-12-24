@@ -158,6 +158,7 @@ const getBrands = async (userId) => {
       stampsEnabled: isStampEnabled,
       loyaltyStamps: isStampEnabled,
       bookingPolicy: t.bookingPolicy || null,
+      vatPercentage: t.vatPercentage !== undefined && t.vatPercentage !== null ? Number(t.vatPercentage) : 15,
     };
   });
 };
