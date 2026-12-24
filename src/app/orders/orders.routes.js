@@ -28,8 +28,9 @@ const publicOrderLimiter = rateLimit({
   },
 });
 
-// Public checkout for guest ordering via QR code
+// Public checkout & tracking for guest ordering via QR code
 router.post("/public", publicOrderLimiter, requireAppTenant, ctrl.placePublic);
+router.get("/public/:orderId", requireAppTenant, ctrl.getPublicOne);
 
 router.use(authenticateAppUser);
 
