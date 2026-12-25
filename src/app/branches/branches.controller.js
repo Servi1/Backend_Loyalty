@@ -4,6 +4,7 @@ const { getAppImageURL } = require("../../config");
 const { encodeQrToken, decodeQrToken } = require("../../utils/qrToken.utils");
 const mainPrisma = require("../../config/prisma");
 const { getTenantClient } = require("../../config/tenantManager");
+const { getPlatformVat } = require("../../config/systemSettings");
 
 const getAll = catchAsync(async (req, res) => {
   const branches = await branchesService.getBranches(req.tenantDb);
@@ -29,6 +30,7 @@ const getAll = catchAsync(async (req, res) => {
   const isLoyaltyRedeemPoints = isLoyaltyEnabled && (req.tenant?.loyaltyRedeemPoints !== false);
   const earnRate = isLoyaltyAddPoints ? Number(req.tenant?.loyaltyEarnRate !== undefined && req.tenant?.loyaltyEarnRate !== null ? req.tenant.loyaltyEarnRate : 1.0) : 0.0;
   const redeemRate = Number(req.tenant?.loyaltyRedeemRate || 100.0);
+  const platformVat = await getPlatformVat();
 
   const data = branches.map(branch => ({
     ...branch,
@@ -64,7 +66,7 @@ const getAll = catchAsync(async (req, res) => {
       showHero: req.tenant.showHero,
       heroTitle: req.tenant.heroTitle,
       heroSubtitle: req.tenant.heroSubtitle,
-      vatPercentage: req.tenant.vatPercentage,
+      vatPercentage: platformVat,
       loyaltyRedeemEligibleItemIds: redeemEligibleIds || null,
       loyaltyRedeemEligibleItemNames: redeemEligibleNames || null,
     }
@@ -96,6 +98,7 @@ const getOne = catchAsync(async (req, res) => {
   const isLoyaltyRedeemPoints = isLoyaltyEnabled && (req.tenant?.loyaltyRedeemPoints !== false);
   const earnRate = isLoyaltyAddPoints ? Number(req.tenant?.loyaltyEarnRate !== undefined && req.tenant?.loyaltyEarnRate !== null ? req.tenant.loyaltyEarnRate : 1.0) : 0.0;
   const redeemRate = Number(req.tenant?.loyaltyRedeemRate || 100.0);
+  const platformVat = await getPlatformVat();
 
   res.json({ 
     success: true, 
@@ -136,7 +139,7 @@ const getOne = catchAsync(async (req, res) => {
         showHero: req.tenant.showHero,
         heroTitle: req.tenant.heroTitle,
         heroSubtitle: req.tenant.heroSubtitle,
-        vatPercentage: req.tenant.vatPercentage,
+        vatPercentage: platformVat,
         loyaltyRedeemEligibleItemIds: redeemEligibleIds || null,
         loyaltyRedeemEligibleItemNames: redeemEligibleNames || null,
       }

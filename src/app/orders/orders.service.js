@@ -9,6 +9,7 @@
 const ApiError = require("../../utils/ApiError");
 const crypto = require("crypto");
 const mainPrisma = require("../../config/prisma");
+const { getPlatformVat } = require("../../config/systemSettings");
 const loyaltyService = require("../wallet/wallet.service");
 const notificationEngine = require("../../services/notificationEngine.service");
 
@@ -846,7 +847,7 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
     }
   }
 
-  const vatRate = tenant?.vatPercentage !== undefined ? Number(tenant.vatPercentage) : 15.0;
+  const vatRate = await getPlatformVat();
   const discountedSubtotal = Math.max(0, Number((subtotal - appliedDiscountAmount).toFixed(2)));
   const vatAmount = Number((discountedSubtotal * (vatRate / 100)).toFixed(2));
   const calculatedTotalWithVat = Number((discountedSubtotal + vatAmount).toFixed(2));
