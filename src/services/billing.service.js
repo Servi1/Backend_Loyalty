@@ -1,4 +1,5 @@
 const mainPrisma = require("../config/prisma");
+const { getPlatformVat } = require("../config/systemSettings");
 const paymentService = require("./payment.service");
 
 // Helper to determine last calendar day of a given month
@@ -79,7 +80,7 @@ async function generateMonthlyRecurringInvoices(targetDate = new Date()) {
       }
     }
 
-    const vatPercentage = tenant.vatPercentage !== undefined ? Number(tenant.vatPercentage) : 15.0;
+    const vatPercentage = await getPlatformVat();
     const vatAmount = parseFloat((subtotal * (vatPercentage / 100)).toFixed(2));
     const totalAmount = parseFloat((subtotal + vatAmount).toFixed(2));
 
@@ -206,7 +207,7 @@ async function generateMonthEndTransactionFeeInvoices(targetDate = new Date()) {
       }
     }
 
-    const vatPercentage = tenant.vatPercentage !== undefined ? Number(tenant.vatPercentage) : 15.0;
+    const vatPercentage = await getPlatformVat();
     const vatAmount = parseFloat((totalTransactionFees * (vatPercentage / 100)).toFixed(2));
     const totalAmount = parseFloat((totalTransactionFees + vatAmount).toFixed(2));
 
@@ -276,7 +277,7 @@ async function generateMidMonthAddonInvoice(tenantId, item) {
   const fullCost = unitPrice * quantity;
   const subtotal = parseFloat((fullCost * prorationRatio).toFixed(2));
 
-  const vatPercentage = tenant.vatPercentage !== undefined ? Number(tenant.vatPercentage) : 15.0;
+  const vatPercentage = await getPlatformVat();
   const vatAmount = parseFloat((subtotal * (vatPercentage / 100)).toFixed(2));
   const totalAmount = parseFloat((subtotal + vatAmount).toFixed(2));
 

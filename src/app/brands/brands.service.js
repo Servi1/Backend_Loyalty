@@ -4,6 +4,7 @@
 
 const ApiError = require("../../utils/ApiError");
 const mainPrisma = require("../../config/prisma");
+const { getPlatformVat } = require("../../config/systemSettings");
 const { formatProfile } = require("../profile/profile.service");
 const { getAppImageURL } = require("../../config");
 
@@ -102,6 +103,8 @@ const getBrands = async (userId) => {
     validCategoryMap.set(c.name.toLowerCase().trim(), c.name);
   });
 
+  const platformVat = await getPlatformVat();
+
   return tenants.map(t => {
     // Map assets based on slug or ID, falling back to clean defaults
     const details = BRAND_DETAILS[t.slug] || BRAND_DETAILS[t.id] || {
@@ -158,7 +161,7 @@ const getBrands = async (userId) => {
       stampsEnabled: isStampEnabled,
       loyaltyStamps: isStampEnabled,
       bookingPolicy: t.bookingPolicy || null,
-      vatPercentage: t.vatPercentage !== undefined && t.vatPercentage !== null ? Number(t.vatPercentage) : 15,
+      vatPercentage: platformVat,
     };
   });
 };

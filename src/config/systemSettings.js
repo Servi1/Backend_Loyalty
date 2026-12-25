@@ -77,10 +77,17 @@ function invalidateCache() {
   return refreshCache();
 }
 
+async function getPlatformVat() {
+  const raw = await getSettingAsync("platform_vat", "15.0");
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : 15.0;
+}
+
 module.exports = {
   defaults,
   getSetting,
   getSettingAsync,
+  getPlatformVat,
   refreshCache,
   invalidateCache,
 };
