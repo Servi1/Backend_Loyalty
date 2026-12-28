@@ -430,9 +430,16 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
     }
   }
   
-  const openCheck = isBranchOpenNow(branch);
-  if (!openCheck.isOpen) {
-    throw new ApiError(400, openCheck.reason);
+  const isScheduledOrder =
+    (type && type.toUpperCase() === "SCHEDULED") ||
+    Boolean(selectedSlot || selectedSlotDate) ||
+    (Array.isArray(items) && items.some((it) => Boolean(it?.selectedSlot || it?.selectedSlotDate)));
+
+  if (!isScheduledOrder) {
+    const openCheck = isBranchOpenNow(branch);
+    if (!openCheck.isOpen) {
+      throw new ApiError(400, openCheck.reason);
+    }
   }
 
   // Validate branch online ordering master switch
@@ -588,7 +595,7 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
     }
   }
 
-  if (!isDineIn && branch.qrEnabled === false) {
+  if (isQrCashier && branch.qrEnabled === false) {
     throw new ApiError(403, "Mobile ordering is currently disabled for this branch.");
   }
 
@@ -685,10 +692,11 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
         if (Array.isArray(parsed)) bIds = parsed;
       } catch (e) {}
     }
-    if (bIds.length > 0 && !bIds.includes(branchId)) {
-      throw new ApiError(400, `Item "${item.name}" is not available at this branch.`);
-    }
-    if (item.branchId && item.branchId !== branchId) {
+    if (bIds.length > 0) {
+      if (!bIds.includes(branchId)) {
+        throw new ApiError(400, `Item "${item.name}" is not available at this branch.`);
+      }
+    } else if (item.branchId && item.branchId !== branchId) {
       throw new ApiError(400, `Item "${item.name}" is not available at this branch.`);
     }
 
@@ -2273,14 +2281,42 @@ const submitReview = async (db, orderId, userId, reviewData = {}) => {
   return updatedTenantOrder || updatedMainOrder;
 };
 
+const normalizeSlotTime24 = (t) => {
+  const s = String(t || "").trim();
+  const m12 = /^(\d{1,2}):(\d{2})\s*(AM|PM)$/i.exec(s);
+  if (m12) {
+    let h = parseInt(m12[1], 10);
+    const min = m12[2];
+    const ap = m12[3].toUpperCase();
+    if (ap === "PM" && h < 12) h += 12;
+    if (ap === "AM" && h === 12) h = 0;
+    return `${String(h).padStart(2, "0")}:${min}:00`;
+  }
+  const m24 = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(s);
+  if (m24) {
+    return `${String(parseInt(m24[1], 10)).padStart(2, "0")}:${m24[2]}:${m24[3] || "00"}`;
+  }
+  return s;
+};
+
 const parseBookingStartMs = (order) => {
   if (!order) return null;
-  if (order.selectedSlotDate && order.selectedSlot) {
-    const dt = new Date(`${order.selectedSlotDate}T${order.selectedSlot}:00`);
+  const detail = Array.isArray(order.slotDetails)
+    ? order.slotDetails.find((sd) => sd?.selectedSlotDate || sd?.selectedSlot)
+    : null;
+  const slotDate = order.selectedSlotDate || detail?.selectedSlotDate;
+  const slotTime = order.selectedSlot || detail?.selectedSlot;
+
+  if (slotDate && slotTime) {
+    if (String(slotTime).includes("T")) {
+      const dt = new Date(slotTime);
+      if (!Number.isNaN(dt.getTime())) return dt.getTime();
+    }
+    const dt = new Date(`${String(slotDate).slice(0, 10)}T${normalizeSlotTime24(slotTime)}`);
     if (!Number.isNaN(dt.getTime())) return dt.getTime();
   }
-  if (order.selectedSlot && order.selectedSlot.includes("T")) {
-    const dt = new Date(order.selectedSlot);
+  if (slotTime && String(slotTime).includes("T")) {
+    const dt = new Date(slotTime);
     if (!Number.isNaN(dt.getTime())) return dt.getTime();
   }
   return order.createdAt ? new Date(order.createdAt).getTime() : null;
@@ -2315,14 +2351,16 @@ const rescheduleBooking = async (db, orderId, userId, { slot, slotDate } = {}, i
     }
   }
 
-  // Parse slot (supports ISO string or "HH:mm" + slotDate)
-  let nextSlot = slot;
+  // Parse slot (supports "YYYY-MM-DDTHH:mm:00" or "HH:mm" + slotDate) without UTC shift
+  let nextSlot = String(slot).trim();
   let nextSlotDate = slotDate || mainOrder.selectedSlotDate;
-  if (typeof slot === "string" && slot.includes("T")) {
-    const d = new Date(slot);
-    if (!Number.isNaN(d.getTime())) {
-      nextSlotDate = d.toISOString().slice(0, 10);
-      nextSlot = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  if (nextSlot.includes("T")) {
+    const [datePart, timePart] = nextSlot.split("T");
+    if (/^\d{4}-\d{2}-\d{2}$/.test(datePart)) {
+      nextSlotDate = datePart;
+    }
+    if (timePart) {
+      nextSlot = timePart.slice(0, 5);
     }
   }
 
@@ -2332,6 +2370,48 @@ const rescheduleBooking = async (db, orderId, userId, { slot, slotDate } = {}, i
     activeDb = getTenantClient(tenant.dbUrl);
   }
 
+  // Verify the target slot is actually available in the backend (and release old slot upon update)
+  if (activeDb && nextSlotDate && nextSlot) {
+    const existingTenantOrder = await activeDb.order.findUnique({
+      where: { id: orderId },
+      include: { items: { include: { menuItem: true } } },
+    });
+
+    const staffIdsToCheck = new Set();
+    if (existingTenantOrder?.staffId) staffIdsToCheck.add(existingTenantOrder.staffId);
+    for (const it of existingTenantOrder?.items || []) {
+      if (it.staffId) staffIdsToCheck.add(it.staffId);
+    }
+
+    if (staffIdsToCheck.size > 0) {
+      const { getStaffSlots } = require("../branches/branches.service");
+      const maxPrep = Math.max(
+        15,
+        ...(existingTenantOrder?.items || []).map((it) => it.menuItem?.prepTime || 15)
+      );
+      for (const sId of staffIdsToCheck) {
+        const slots = await getStaffSlots(activeDb, sId, nextSlotDate, String(maxPrep), false);
+        const match = slots.find((s) => s.time === nextSlot);
+        if (!match || !match.available) {
+          throw new ApiError(
+            409,
+            "The selected time slot is no longer available. Please choose a different time."
+          );
+        }
+      }
+    }
+  }
+
+  const nextSlotDetails = Array.isArray(mainOrder.slotDetails)
+    ? mainOrder.slotDetails.map((sd) => ({
+        ...sd,
+        previousSlot: sd.selectedSlot,
+        previousSlotDate: sd.selectedSlotDate,
+        selectedSlot: nextSlot,
+        selectedSlotDate: nextSlotDate,
+      }))
+    : undefined;
+
   const updatedMain = await mainPrisma.order.update({
     where: { id: orderId },
     data: {
@@ -2339,6 +2419,7 @@ const rescheduleBooking = async (db, orderId, userId, { slot, slotDate } = {}, i
       previousSlotDate: mainOrder.selectedSlotDate,
       selectedSlot: nextSlot,
       selectedSlotDate: nextSlotDate,
+      ...(nextSlotDetails !== undefined ? { slotDetails: nextSlotDetails } : {}),
     },
   });
 
@@ -2351,6 +2432,7 @@ const rescheduleBooking = async (db, orderId, userId, { slot, slotDate } = {}, i
         previousSlotDate: mainOrder.selectedSlotDate,
         selectedSlot: nextSlot,
         selectedSlotDate: nextSlotDate,
+        ...(nextSlotDetails !== undefined ? { slotDetails: nextSlotDetails } : {}),
       },
       include: {
         items: { include: { menuItem: true } },
@@ -2377,18 +2459,7 @@ const rescheduleBooking = async (db, orderId, userId, { slot, slotDate } = {}, i
     } catch (_) {}
   }
 
-  const notificationHooks = require("../../services/notificationHooks.service");
-  const finalOrd = updatedTenantOrder || updatedMain;
-  notificationHooks.onOrderStatusChanged(finalOrd, {
-    previousStatus: mainOrder.status,
-    nextStatus: "CANCELLED",
-    tenantId: mainOrder.tenantId,
-  }).catch(() => {});
-  if (refund > 0) {
-    notificationHooks.onRefundIssued(finalOrd, { tenantId: mainOrder.tenantId, amount: refund }).catch(() => {});
-  }
-
-  return finalOrd;
+  return updatedTenantOrder || updatedMain;
 };
 
 const cancelBooking = async (db, orderId, userId, io = null) => {
@@ -2450,18 +2521,7 @@ const cancelBooking = async (db, orderId, userId, io = null) => {
     } catch (_) {}
   }
 
-  const notificationHooks = require("../../services/notificationHooks.service");
-  const finalOrd = updatedTenantOrder || updatedMain;
-  notificationHooks.onOrderStatusChanged(finalOrd, {
-    previousStatus: mainOrder.status,
-    nextStatus: "CANCELLED",
-    tenantId: mainOrder.tenantId,
-  }).catch(() => {});
-  if (refund > 0) {
-    notificationHooks.onRefundIssued(finalOrd, { tenantId: mainOrder.tenantId, amount: refund }).catch(() => {});
-  }
-
-  return finalOrd;
+  return updatedTenantOrder || updatedMain;
 };
 
 module.exports = {
