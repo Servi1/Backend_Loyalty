@@ -692,10 +692,11 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
         if (Array.isArray(parsed)) bIds = parsed;
       } catch (e) {}
     }
-    if (bIds.length > 0 && !bIds.includes(branchId)) {
-      throw new ApiError(400, `Item "${item.name}" is not available at this branch.`);
-    }
-    if (item.branchId && item.branchId !== branchId) {
+    if (bIds.length > 0) {
+      if (!bIds.includes(branchId)) {
+        throw new ApiError(400, `Item "${item.name}" is not available at this branch.`);
+      }
+    } else if (item.branchId && item.branchId !== branchId) {
       throw new ApiError(400, `Item "${item.name}" is not available at this branch.`);
     }
 
