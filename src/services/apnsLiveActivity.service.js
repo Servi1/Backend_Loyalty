@@ -143,12 +143,22 @@ async function sendOrderUpdate(order) {
   const isEnd = upperStatus === "COMPLETED" || upperStatus === "CANCELLED";
   const nowSec = Math.floor(Date.now() / 1000);
 
+  const contentState = buildContentState(order);
+  const soundName = upperStatus === "READY" ? "servi-ready.caf" : "default";
+
   const payload = JSON.stringify({
     aps: {
       timestamp: nowSec,
       event: isEnd ? "end" : "update",
       ...(isEnd ? { "dismissal-date": nowSec + 30 } : {}),
-      "content-state": buildContentState(order),
+      "content-state": contentState,
+      alert: {
+        title: order.orderNumber ? `Order #${order.orderNumber}` : "Order Update",
+        body: contentState.stepSub
+          ? `${contentState.stepTitle} — ${contentState.stepSub}`
+          : contentState.stepTitle,
+        sound: soundName,
+      },
     },
   });
 
