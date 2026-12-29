@@ -1,4 +1,5 @@
 const ApiError = require("../../../utils/ApiError");
+const { enableOrderTypeForAllMenuItems } = require("../../../utils/menuOrderTypeHelper");
 
 const getExpirationDate = (cycle, currentExpiresAt) => {
   const baseDate = (currentExpiresAt && new Date(currentExpiresAt) > new Date())
@@ -66,7 +67,7 @@ const create = async (db, data, cycle) => {
   const qrCode = data.qrCode || `tbl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const expiresAt = getExpirationDate(cycle);
 
-  return db.table.create({
+  const created = await db.table.create({
     data: {
       label: data.label,
       labelAr: data.labelAr || null,
@@ -83,6 +84,10 @@ const create = async (db, data, cycle) => {
       branch: true
     }
   });
+
+  await enableOrderTypeForAllMenuItems(db, /dine[\s_-]*in/i);
+
+  return created;
 };
 
 const renew = async (db, id, cycle) => {
