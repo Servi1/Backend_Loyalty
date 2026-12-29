@@ -1,4 +1,5 @@
 const ApiError = require("../../../utils/ApiError");
+const { enableOrderTypeForAllMenuItems } = require("../../../utils/menuOrderTypeHelper");
 
 const getAll = async (db, branchId) => {
   const where = {};
@@ -27,7 +28,7 @@ const create = async (db, data) => {
   // Auto generate unique qrCode string if not provided
   const qrCode = data.qrCode || `cashier_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 
-  return db.qrCashier.create({
+  const created = await db.qrCashier.create({
     data: {
       name: data.name,
       isActive: data.isActive !== undefined ? data.isActive : true,
@@ -38,6 +39,10 @@ const create = async (db, data) => {
       branch: true
     }
   });
+
+  await enableOrderTypeForAllMenuItems(db, /take[\s_-]*away/i, /pickup|pick[\s_-]*up/i);
+
+  return created;
 };
 
 const update = async (db, id, data) => {
