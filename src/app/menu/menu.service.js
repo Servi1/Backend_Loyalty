@@ -106,11 +106,30 @@ const getMenu = async (db, branchId = null, customOrderTypeId = null) => {
       },
     },
   });
+  let unavailableMap = new Map();
+  if (branchId) {
+    try {
+      const rows = await db.$queryRawUnsafe('SELECT "id", "unavailableBranchIds" FROM "MenuItem"');
+      for (const r of rows) {
+        let arr = [];
+        if (Array.isArray(r.unavailableBranchIds)) arr = r.unavailableBranchIds;
+        else if (typeof r.unavailableBranchIds === "string") {
+          try { const p = JSON.parse(r.unavailableBranchIds); if (Array.isArray(p)) arr = p; } catch {}
+        }
+        unavailableMap.set(r.id, arr);
+      }
+    } catch (_) {}
+  }
+
   return categories.map((cat) => ({
     ...cat,
     items: branchOrderTypeAllowed
       ? (cat.items || [])
-          .filter((item) => isItemAvailableAtBranch(item, branchId) && isItemAvailableForOrderType(item, customOrderTypeId))
+          .filter((item) => {
+            if (!isItemAvailableAtBranch(item, branchId) || !isItemAvailableForOrderType(item, customOrderTypeId)) return false;
+            if (branchId && (unavailableMap.get(item.id) || []).includes(branchId)) return false;
+            return true;
+          })
           .map((item) => ({
             ...item,
             nameAr: item.nameAr || null,

@@ -194,6 +194,7 @@ model QrCashier {
   name      String   // e.g. "Cashier 1"
   qrCode    String?  @unique
   isActive  Boolean  @default(true)
+  status    String   @default("free") // "free" | "busy" | "closed"
   branchId  String
   branch    Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
   orders    Order[]
@@ -258,6 +259,7 @@ model MenuItem {
   prepTime       Int?    @default(15)
   branchId       String?
   branchIds      Json?   @default("[]")
+  unavailableBranchIds Json? @default("[]")
   customOrderTypeIds Json? @default("[]")
  
   categoryId String
