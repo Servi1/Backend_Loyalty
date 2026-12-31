@@ -144,7 +144,7 @@ async function sendOrderUpdate(order) {
   const nowSec = Math.floor(Date.now() / 1000);
 
   const contentState = buildContentState(order);
-  const soundName = upperStatus === "READY" ? "servi-ready.caf" : "default";
+  const soundName = "default";
 
   const payload = JSON.stringify({
     aps: {
