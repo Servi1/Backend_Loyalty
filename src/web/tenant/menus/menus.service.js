@@ -23,14 +23,18 @@ const isItemAvailableAtBranch = (item, bId) => {
 
 const enrichMenuItemsOrderTypes = async (db, items) => {
   if (!Array.isArray(items) || items.length === 0) return items;
-  if (items[0].customOrderTypeIds !== undefined) return items;
+  if (items[0].customOrderTypeIds !== undefined && items[0].unavailableBranchIds !== undefined) return items;
   try {
-    const rows = await db.$queryRawUnsafe('SELECT "id", "customOrderTypeIds" FROM "MenuItem"');
-    const map = new Map(rows.map((r) => [r.id, r.customOrderTypeIds]));
-    return items.map((it) => ({
-      ...it,
-      customOrderTypeIds: map.get(it.id) ?? [],
-    }));
+    const rows = await db.$queryRawUnsafe('SELECT "id", "customOrderTypeIds", "unavailableBranchIds" FROM "MenuItem"');
+    const map = new Map(rows.map((r) => [r.id, r]));
+    return items.map((it) => {
+      const row = map.get(it.id);
+      return {
+        ...it,
+        customOrderTypeIds: it.customOrderTypeIds !== undefined ? it.customOrderTypeIds : (row?.customOrderTypeIds ?? []),
+        unavailableBranchIds: it.unavailableBranchIds !== undefined ? it.unavailableBranchIds : (row?.unavailableBranchIds ?? []),
+      };
+    });
   } catch (e) {
     return items;
   }
@@ -46,7 +50,15 @@ const getCategories = async (db, branchId = null) => {
   const enrichedMap = new Map(enriched.map((it) => [it.id, it]));
 
   return categories.map((cat) => {
-    const catItems = (cat.items || []).map((it) => enrichedMap.get(it.id) || it);
+    const catItems = (cat.items || []).map((it) => {
+      const itemObj = enrichedMap.get(it.id) || it;
+      if (!branchId) return itemObj;
+      const unavailableIds = normalizeIdArray(itemObj.unavailableBranchIds);
+      return {
+        ...itemObj,
+        isAvailable: Boolean(itemObj.isAvailable) && !unavailableIds.includes(branchId),
+      };
+    });
     return {
       ...cat,
       items: branchId ? catItems.filter((item) => isItemAvailableAtBranch(item, branchId)) : catItems,
@@ -64,7 +76,15 @@ const getItems = async (db, startDate, endDate, branchId = null) => {
   const rawItems = await db.menuItem.findMany({ where, include: { category: true, specialists: true } });
   const items = await enrichMenuItemsOrderTypes(db, rawItems);
   if (!branchId) return items;
-  return items.filter((item) => isItemAvailableAtBranch(item, branchId));
+  return items
+    .filter((item) => isItemAvailableAtBranch(item, branchId))
+    .map((item) => {
+      const unavailableIds = normalizeIdArray(item.unavailableBranchIds);
+      return {
+        ...item,
+        isAvailable: Boolean(item.isAvailable) && !unavailableIds.includes(branchId),
+      };
+    });
 };
 
 const createCategory = async (db, data) => db.menuCategory.create({ data });
@@ -122,7 +142,38 @@ const normalizeIdArray = (val) => {
 };
 
 const createItem = async (db, data, tenantId) => {
-  const { specialistIds, customOrderTypeIds, ...rest } = data;
+  const { specialistIds, customOrderTypeIds, branchId: targetBranchId, ...rest } = data;
+  // Branch-scoped availability toggle (from Branch Manager) — disable/enable only inside targetBranchId
+  if (
+    targetBranchId &&
+    rest.isAvailable !== undefined &&
+    rest.name === undefined &&
+    rest.price === undefined &&
+    rest.branchIds === undefined
+  ) {
+    let rawUnavailable = item.unavailableBranchIds;
+    if (rawUnavailable === undefined) {
+      try {
+        const rows = await db.$queryRawUnsafe('SELECT "unavailableBranchIds" FROM "MenuItem" WHERE "id" = $1', id);
+        rawUnavailable = rows?.[0]?.unavailableBranchIds ?? [];
+      } catch (_) {}
+    }
+    const currentUnavailable = normalizeIdArray(rawUnavailable);
+    const nextUnavailable = rest.isAvailable
+      ? currentUnavailable.filter((b) => b !== targetBranchId)
+      : Array.from(new Set([...currentUnavailable, targetBranchId]));
+    await db.$executeRawUnsafe(
+      'UPDATE "MenuItem" SET "unavailableBranchIds" = $1::jsonb WHERE "id" = $2',
+      JSON.stringify(nextUnavailable),
+      id
+    );
+    const updatedBranchScoped = await db.menuItem.findUnique({ where: { id }, include: { specialists: true } });
+    return {
+      ...updatedBranchScoped,
+      unavailableBranchIds: nextUnavailable,
+      isAvailable: Boolean(updatedBranchScoped.isAvailable) && !nextUnavailable.includes(targetBranchId),
+    };
+  }
   if (rest.nameAr === "" || (typeof rest.nameAr === "string" && !rest.nameAr.trim())) {
     rest.nameAr = null;
   }
@@ -174,7 +225,38 @@ const updateItem = async (db, id, data, tenantId) => {
     }
   }
 
-  const { specialistIds, customOrderTypeIds, ...rest } = data;
+  const { specialistIds, customOrderTypeIds, branchId: targetBranchId, ...rest } = data;
+  // Branch-scoped availability toggle (from Branch Manager) — disable/enable only inside targetBranchId
+  if (
+    targetBranchId &&
+    rest.isAvailable !== undefined &&
+    rest.name === undefined &&
+    rest.price === undefined &&
+    rest.branchIds === undefined
+  ) {
+    let rawUnavailable = item.unavailableBranchIds;
+    if (rawUnavailable === undefined) {
+      try {
+        const rows = await db.$queryRawUnsafe('SELECT "unavailableBranchIds" FROM "MenuItem" WHERE "id" = $1', id);
+        rawUnavailable = rows?.[0]?.unavailableBranchIds ?? [];
+      } catch (_) {}
+    }
+    const currentUnavailable = normalizeIdArray(rawUnavailable);
+    const nextUnavailable = rest.isAvailable
+      ? currentUnavailable.filter((b) => b !== targetBranchId)
+      : Array.from(new Set([...currentUnavailable, targetBranchId]));
+    await db.$executeRawUnsafe(
+      'UPDATE "MenuItem" SET "unavailableBranchIds" = $1::jsonb WHERE "id" = $2',
+      JSON.stringify(nextUnavailable),
+      id
+    );
+    const updatedBranchScoped = await db.menuItem.findUnique({ where: { id }, include: { specialists: true } });
+    return {
+      ...updatedBranchScoped,
+      unavailableBranchIds: nextUnavailable,
+      isAvailable: Boolean(updatedBranchScoped.isAvailable) && !nextUnavailable.includes(targetBranchId),
+    };
+  }
   if (rest.nameAr === "" || (typeof rest.nameAr === "string" && !rest.nameAr.trim())) {
     rest.nameAr = null;
   }

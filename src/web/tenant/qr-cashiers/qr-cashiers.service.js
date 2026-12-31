@@ -7,7 +7,7 @@ const getAll = async (db, branchId) => {
     where.branchId = branchId;
   }
 
-  return db.qrCashier.findMany({
+  const list = await db.qrCashier.findMany({
     where,
     include: {
       branch: true
@@ -16,6 +16,12 @@ const getAll = async (db, branchId) => {
       createdAt: "desc"
     }
   });
+  let statusMap = new Map();
+  try {
+    const rows = await db.$queryRawUnsafe('SELECT "id", "status" FROM "QrCashier"');
+    statusMap = new Map(rows.map((r) => [r.id, r.status || "free"]));
+  } catch (_) {}
+  return list.map((c) => ({ ...c, status: c.status || statusMap.get(c.id) || "free" }));
 };
 
 const create = async (db, data) => {
@@ -28,6 +34,10 @@ const create = async (db, data) => {
   // Auto generate unique qrCode string if not provided
   const qrCode = data.qrCode || `cashier_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 
+  const desiredStatus = ["free", "busy", "closed"].includes(String(data.status || "").toLowerCase())
+    ? String(data.status).toLowerCase()
+    : "free";
+
   const created = await db.qrCashier.create({
     data: {
       name: data.name,
@@ -39,6 +49,10 @@ const create = async (db, data) => {
       branch: true
     }
   });
+  try {
+    await db.$executeRawUnsafe('UPDATE "QrCashier" SET "status" = $1 WHERE "id" = $2', desiredStatus, created.id);
+  } catch (_) {}
+  created.status = desiredStatus;
 
   await enableOrderTypeForAllMenuItems(db, /take[\s_-]*away/i, /pickup|pick[\s_-]*up/i);
 
@@ -49,13 +63,31 @@ const update = async (db, id, data) => {
   const qrCashier = await db.qrCashier.findUnique({ where: { id } });
   if (!qrCashier) throw new ApiError(404, "QR Cashier not found");
 
-  return db.qrCashier.update({
-    where: { id },
-    data,
-    include: {
-      branch: true
+  const { status: nextStatusRaw, ...rest } = data;
+  let nextStatus = undefined;
+  if (nextStatusRaw !== undefined) {
+    const norm = String(nextStatusRaw).toLowerCase();
+    if (!["free", "busy", "closed"].includes(norm)) {
+      throw new ApiError(400, "Invalid QR Cashier status");
     }
-  });
+    nextStatus = norm;
+  }
+
+  const updated = Object.keys(rest).length > 0
+    ? await db.qrCashier.update({
+        where: { id },
+        data: rest,
+        include: { branch: true },
+      })
+    : await db.qrCashier.findUnique({ where: { id }, include: { branch: true } });
+
+  if (nextStatus !== undefined) {
+    try {
+      await db.$executeRawUnsafe('UPDATE "QrCashier" SET "status" = $1 WHERE "id" = $2', nextStatus, id);
+    } catch (_) {}
+    updated.status = nextStatus;
+  }
+  return updated;
 };
 
 const remove = async (db, id) => {

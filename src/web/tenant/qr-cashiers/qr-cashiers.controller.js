@@ -28,6 +28,24 @@ const remove = catchAsync(async (req, res) => {
 
 const update = catchAsync(async (req, res) => {
   const qrCashier = await qrCashiersService.update(req.tenantDb, req.params.id, req.body);
+  try {
+    const io = req.app.get("io");
+    if (io && qrCashier) {
+      const payload = {
+        qrCashierId: qrCashier.id,
+        id: qrCashier.id,
+        status: qrCashier.status || "free",
+        branchId: qrCashier.branchId,
+        tenantId: req.tenantId,
+      };
+      io.to(`branch:${qrCashier.branchId}`).emit("qr_cashier:status_changed", payload);
+      if (req.tenantId) {
+        io.to(`tenant:${req.tenantId}`).emit("qr_cashier:status_changed", payload);
+      }
+    }
+  } catch (err) {
+    console.error("[QR CASHIER] Socket emit failed:", err.message);
+  }
   res.json({ success: true, data: qrCashier });
 });
 

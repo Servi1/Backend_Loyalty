@@ -593,6 +593,20 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
     if (qrStation && !qrStation.isActive) {
       throw new ApiError(403, "This QR Cashier station is currently inactive. Please contact restaurant staff.");
     }
+    let rawQStatus = qrStation?.status;
+    if (qrStation && rawQStatus === undefined) {
+      try {
+        const rows = await db.$queryRawUnsafe('SELECT "status" FROM "QrCashier" WHERE "id" = $1', activeQrCashierId);
+        rawQStatus = rows?.[0]?.status;
+      } catch (_) {}
+    }
+    const qStatus = String(rawQStatus || "free").toLowerCase();
+    if (qrStation && (qStatus === "busy" || qStatus === "occupied" || qStatus === "closed")) {
+      throw new ApiError(
+        409,
+        `QR Cashier ${qrStation.name || ""} is currently ${qStatus === "closed" ? "closed" : "busy"}. Please wait or select another station.`
+      );
+    }
   }
 
   if (isQrCashier && branch.qrEnabled === false) {
@@ -682,6 +696,14 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
     } catch (e) {}
   }
 
+  let itemUnavailableMap = null;
+  if (menuItems.length > 0 && menuItems[0].unavailableBranchIds === undefined) {
+    try {
+      const rows = await db.$queryRawUnsafe('SELECT "id", "unavailableBranchIds" FROM "MenuItem"');
+      itemUnavailableMap = new Map(rows.map((r) => [r.id, r.unavailableBranchIds]));
+    } catch (_) {}
+  }
+
   for (const item of menuItems) {
     let bIds = [];
     if (Array.isArray(item.branchIds)) {
@@ -698,6 +720,20 @@ const placeOrder = async (db, userId, body, tenantId, tenant) => {
       }
     } else if (item.branchId && item.branchId !== branchId) {
       throw new ApiError(400, `Item "${item.name}" is not available at this branch.`);
+    }
+
+    const rawUnavailable = item.unavailableBranchIds !== undefined ? item.unavailableBranchIds : itemUnavailableMap?.get(item.id);
+    let unavailableBranches = [];
+    if (Array.isArray(rawUnavailable)) {
+      unavailableBranches = rawUnavailable;
+    } else if (typeof rawUnavailable === "string") {
+      try {
+        const parsed = JSON.parse(rawUnavailable);
+        if (Array.isArray(parsed)) unavailableBranches = parsed;
+      } catch (e) {}
+    }
+    if (unavailableBranches.includes(branchId)) {
+      throw new ApiError(400, `Item "${item.name}" is currently disabled at this branch.`);
     }
 
     if (effectiveOrderTypeId) {
