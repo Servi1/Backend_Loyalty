@@ -32,6 +32,7 @@ router.get("/:pagerId", publicReadLimiter, ctrl.getPagerInfo);
 router.post("/:pagerId/join", publicSubmitLimiter, ctrl.joinQueue);
 router.get("/ticket/:ticketId", publicReadLimiter, ctrl.getTicketStatus);
 router.post("/ticket/:ticketId/push-token", publicReadLimiter, ctrl.registerPushToken);
+router.post("/ticket/:ticketId/live-activity-token", publicReadLimiter, ctrl.registerLiveActivityToken);
 
 module.exports = router;
 

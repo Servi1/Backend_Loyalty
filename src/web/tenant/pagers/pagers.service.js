@@ -500,6 +500,14 @@ const updateTicketStatus = async (db, mainClient, pagerId, ticketId, body, tenan
     }
   }
 
+  // Send iOS Live Activity APNs update (status + shake on READY)
+  try {
+    const apnsLiveActivity = require("../../../services/apnsLiveActivity.service");
+    apnsLiveActivity.sendPagerUpdate(updated).catch(() => {});
+  } catch {
+    /* non-critical */
+  }
+
   return updated;
 };
 
@@ -556,6 +564,14 @@ const notifyCustomerTicket = async (db, pagerId, ticketId, tenant, io) => {
     if (tenant?.id) {
       io.to(`tenant:${tenant.id}`).emit("pager:ticket_updated", updatedTicket);
     }
+  }
+
+  // Re-buzz iOS Live Activity (increments buzzCount to shake bell/ring)
+  try {
+    const apnsLiveActivity = require("../../../services/apnsLiveActivity.service");
+    apnsLiveActivity.sendPagerUpdate(updatedTicket, { isReNotify: true }).catch(() => {});
+  } catch {
+    /* non-critical */
   }
 
   return updatedTicket;

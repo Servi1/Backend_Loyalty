@@ -37,10 +37,21 @@ const registerPushToken = catchAsync(async (req, res) => {
   res.json({ success: true, data });
 });
 
+const registerLiveActivityToken = catchAsync(async (req, res) => {
+  const { pushToken } = req.body || {};
+  if (!pushToken || typeof pushToken !== "string" || !pushToken.trim()) {
+    return res.status(400).json({ success: false, message: "Valid pushToken is required" });
+  }
+  const apnsLiveActivity = require("../../../services/apnsLiveActivity.service");
+  apnsLiveActivity.registerPagerToken(req.params.ticketId, pushToken.trim());
+  res.json({ success: true, message: "Pager Live Activity token registered" });
+});
+
 module.exports = {
   getPagerInfo,
   joinQueue,
   getTicketStatus,
   registerPushToken,
+  registerLiveActivityToken,
 };
 

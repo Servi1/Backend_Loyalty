@@ -2152,6 +2152,12 @@ const notifyArrived = async (db, orderId, userId, io) => {
 
   // 6. Record cooldown
   _arrivedCooldowns.set(orderId, Date.now());
+  try {
+    const apnsLiveActivity = require("../../services/apnsLiveActivity.service");
+    apnsLiveActivity.markCustomerActed(orderId);
+  } catch {
+    /* non-critical */
+  }
 
   // Clean up old entries to prevent memory leak (>30 min old)
   if (_arrivedCooldowns.size > 500) {
